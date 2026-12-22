@@ -220,7 +220,7 @@ async function readPickedFolder(root) {
 }
 
 // Phones can't pick folders; they only get the .zip button.
-const canPickFolders = () => !window.matchMedia("(pointer: coarse)").matches;
+const canPickFolders = () => !window.matchMedia?.("(pointer: coarse)")?.matches;
 
 // Dropping a folder avoids the browser's "upload files?" prompt.
 function bindGameDrop(zone, { isBusy, onFile, onFolder, onError }) {
@@ -238,7 +238,7 @@ function bindGameDrop(zone, { isBusy, onFile, onFolder, onError }) {
     delete zone.dataset.dragging;
     if (isBusy()) return;
     // Read entries before any await.
-    const entry = [...event.dataTransfer.items]
+    const entry = [...(event.dataTransfer?.items || [])]
       .map((item) => item.webkitGetAsEntry?.())
       .find(Boolean);
     if (!entry) return;
@@ -483,7 +483,10 @@ async function initSetupFlow() {
     try {
       console.log("[setup] registering SW...");
       await navigator.serviceWorker.register(`${BASE}sw.js`, { updateViaCache: "none" });
-      await navigator.serviceWorker.ready;
+      await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
       console.log("[setup] SW ready");
     } catch (error) {
       console.warn("[setup] SW registration warning:", error.message);
@@ -542,8 +545,13 @@ async function initSetupFlow() {
   });
 
   const customImportDetails = document.getElementById("custom-import-details");
-  const { ready, reason } = await waitForGameReady(1, 50);
-  console.log("[setup] game ready in OPFS:", ready, reason || "");
+  const opfsReason = await checkReady();
+  let servingReason = serverPrecheck;
+  if (opfsReason === null && servingReason !== null) {
+    servingReason = await verifyGameServing();
+  }
+  const ready = opfsReason === null && servingReason === null;
+  console.log("[setup] game ready in OPFS:", ready, opfsReason || servingReason || "");
   if (ready) {
     if (customImportDetails) customImportDetails.open = false;
     setStorageStatus("status.ready", "ready");
@@ -594,7 +602,9 @@ function initOrientationLock() {
   const observer = new MutationObserver(() => {
     if (document.body.classList.contains("gameIsStarted")) {
       observer.disconnect();
-      screen.orientation?.lock("landscape").catch(() => {});
+      try {
+        screen.orientation?.lock?.("landscape")?.catch?.(() => {});
+      } catch {}
     }
   });
   observer.observe(document.body, { attributeFilter: ["class"] });

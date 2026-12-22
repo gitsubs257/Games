@@ -2769,7 +2769,12 @@ function run(args = arguments_) {
             }
             async function processPackageData(arrayBuffer) {
                 assert(arrayBuffer, "Loading data file failed.");
-                assert(arrayBuffer.constructor.name === ArrayBuffer.name, "bad input to processPackageData " + arrayBuffer.constructor.name);
+                assert(
+                    arrayBuffer instanceof ArrayBuffer ||
+                    (typeof SharedArrayBuffer !== "undefined" && arrayBuffer instanceof SharedArrayBuffer) ||
+                    Object.prototype.toString.call(arrayBuffer) === "[object ArrayBuffer]",
+                    "bad input to processPackageData " + (arrayBuffer && arrayBuffer.constructor ? arrayBuffer.constructor.name : typeof arrayBuffer)
+                );
                 var byteArray = new Uint8Array(arrayBuffer);
                 for (var file of metadata["files"]) {
                     var name = file["filename"];
@@ -6004,7 +6009,7 @@ var AL = {
         AL.updateSourceTime(src);
         for (var i = 1; i < src.audioQueue.length; i++) {
             var audioSrc = src.audioQueue[i];
-            audioSrc.stop()
+            try { audioSrc.stop() } catch {}
         }
         if (src.audioQueue.length > 1) {
             src.audioQueue.length = 1
@@ -6012,7 +6017,7 @@ var AL = {
     },
     stopSourceAudio: src => {
         for (var i = 0; i < src.audioQueue.length; i++) {
-            src.audioQueue[i].stop()
+            try { src.audioQueue[i].stop() } catch {}
         }
         src.audioQueue.length = 0
     },
@@ -6231,11 +6236,18 @@ var AL = {
             var slY = lPosY - posY;
             var slZ = lPosZ - posZ;
             var magSl = Math.sqrt(slX * slX + slY * slY + slZ * slZ);
-            var vls = (slX * lVelX + slY * lVelY + slZ * lVelZ) / magSl;
-            var vss = (slX * velX + slY * velY + slZ * velZ) / magSl;
-            vls = Math.min(vls, speedOfSound / dopplerFactor);
-            vss = Math.min(vss, speedOfSound / dopplerFactor);
-            src.dopplerShift = (speedOfSound - dopplerFactor * vls) / (speedOfSound - dopplerFactor * vss)
+            if (!magSl || !isFinite(magSl) || dopplerFactor === 0) {
+                src.dopplerShift = 1
+            } else {
+                var vls = (slX * lVelX + slY * lVelY + slZ * lVelZ) / magSl;
+                var vss = (slX * velX + slY * velY + slZ * velZ) / magSl;
+                var maxSpeed = speedOfSound / dopplerFactor;
+                vls = Math.min(vls, maxSpeed);
+                vss = Math.min(vss, maxSpeed);
+                var denom = speedOfSound - dopplerFactor * vss;
+                var shift = denom > 1e-4 ? (speedOfSound - dopplerFactor * vls) / denom : 1;
+                src.dopplerShift = isFinite(shift) && shift > 0 ? Math.min(shift, 4) : 1
+            }
         }
         if (src.dopplerShift !== oldShift) {
             AL.updateSourceRate(src)
@@ -8474,16 +8486,22 @@ var _alcCloseDevice = deviceId => {
 var autoResumeAudioContext = ctx => {
     var elements = [window, document, document.body, document.getElementById("canvas")].filter(Boolean);
     var events = ["keydown", "mousedown", "mouseup", "click", "pointerdown", "pointerup", "touchstart", "touchend"];
+    var needsResume = () => ctx && (ctx.state === "suspended" || ctx.state === "interrupted");
     var tryResume = () => {
-        if (!ctx || ctx.state !== "suspended") {
+        if (!needsResume()) {
             cleanup();
             return;
         }
-        ctx.resume().then(() => {
-            if (ctx.state !== "suspended") {
-                cleanup();
+        try {
+            var p = ctx.resume();
+            if (p && typeof p.then === "function") {
+                p.then(() => {
+                    if (!needsResume()) {
+                        cleanup();
+                    }
+                }).catch(() => {});
             }
-        }).catch(() => {});
+        } catch {}
     };
     var cleanup = () => {
         for (var element of elements) {
@@ -8497,7 +8515,7 @@ var autoResumeAudioContext = ctx => {
     }
     for (var element of elements) {
         for (var event of events) {
-            element.addEventListener(event, tryResume, true);
+            element.addEventListener(event, tryResume, { capture: true, passive: true });
         }
     }
 };
@@ -9100,7 +9118,23 @@ var GL = {
             preserveDrawingBuffer: false,
             desynchronized: false
         }, webGLContextAttributes);
-        var ctx = optimizedAttrs.majorVersion > 1 ? canvas.getContext("webgl2", optimizedAttrs) : canvas.getContext("webgl", optimizedAttrs);
+        var ctx = null;
+        var tryGet = (ver, attrs) => {
+            try { return canvas.getContext(ver, attrs); } catch { return null; }
+        };
+        if (optimizedAttrs.majorVersion > 1) {
+            ctx = tryGet("webgl2", optimizedAttrs);
+            if (!ctx) {
+                var fallbackAttrs2 = Object.assign({}, optimizedAttrs, { powerPreference: "default", failIfMajorPerformanceCaveat: false });
+                ctx = tryGet("webgl2", fallbackAttrs2);
+                if (ctx) optimizedAttrs = fallbackAttrs2;
+            }
+        }
+        if (!ctx) {
+            var webgl1Attrs = Object.assign({}, optimizedAttrs, { majorVersion: 1, minorVersion: 0 });
+            ctx = tryGet("webgl", webgl1Attrs) || tryGet("webgl", Object.assign({}, webgl1Attrs, { powerPreference: "default", failIfMajorPerformanceCaveat: false }));
+            if (ctx) optimizedAttrs = webgl1Attrs;
+        }
         if (!ctx) return 0;
         var handle = GL.registerContext(ctx, optimizedAttrs);
         return handle
@@ -9142,14 +9176,16 @@ var GL = {
     },
     getContext: contextHandle => GL.contexts[contextHandle],
     deleteContext: contextHandle => {
-        if (GL.currentContext === GL.contexts[contextHandle]) {
+        var ctxObj = GL.contexts[contextHandle];
+        if (!ctxObj) return;
+        if (GL.currentContext === ctxObj) {
             GL.currentContext = null
         }
-        if (typeof JSEvents == "object") {
-            JSEvents.removeAllHandlersOnTarget(GL.contexts[contextHandle].GLctx.canvas)
+        if (typeof JSEvents == "object" && ctxObj.GLctx?.canvas) {
+            JSEvents.removeAllHandlersOnTarget(ctxObj.GLctx.canvas)
         }
-        if (GL.contexts[contextHandle]?.GLctx.canvas) {
-            GL.contexts[contextHandle].GLctx.canvas.GLctxObject = undefined
+        if (ctxObj.GLctx?.canvas) {
+            ctxObj.GLctx.canvas.GLctxObject = undefined
         }
         GL.contexts[contextHandle] = null
     },
@@ -11698,7 +11734,12 @@ var Browser = {
         canvas.parentNode.insertBefore(canvasContainer, canvas);
         canvasContainer.appendChild(canvas);
         canvasContainer.requestFullscreen = canvasContainer["requestFullscreen"] || canvasContainer["mozRequestFullScreen"] || canvasContainer["msRequestFullscreen"] || (canvasContainer["webkitRequestFullscreen"] ? () => canvasContainer["webkitRequestFullscreen"](Element["ALLOW_KEYBOARD_INPUT"]) : null) || (canvasContainer["webkitRequestFullScreen"] ? () => canvasContainer["webkitRequestFullScreen"](Element["ALLOW_KEYBOARD_INPUT"]) : null);
-        canvasContainer.requestFullscreen()
+        if (canvasContainer.requestFullscreen) {
+            try {
+                var fsPromise = canvasContainer.requestFullscreen();
+                if (fsPromise && typeof fsPromise.catch === "function") fsPromise.catch(() => {});
+            } catch {}
+        }
     },
     exitFullscreen() {
         if (!Browser.isFullscreen) {
@@ -11775,8 +11816,8 @@ var Browser = {
         var scrollY = typeof window.scrollY != "undefined" ? window.scrollY : window.pageYOffset;
         var adjustedX = pageX - (scrollX + rect.left);
         var adjustedY = pageY - (scrollY + rect.top);
-        adjustedX = adjustedX * (canvas.width / rect.width);
-        adjustedY = adjustedY * (canvas.height / rect.height);
+        adjustedX = rect.width > 0 ? adjustedX * (canvas.width / rect.width) : 0;
+        adjustedY = rect.height > 0 ? adjustedY * (canvas.height / rect.height) : 0;
         return {
             x: adjustedX,
             y: adjustedY
@@ -11924,7 +11965,7 @@ var JSEvents = {
             precedence,
             argsList
         });
-        JSEvents.deferredCalls.sort((x, y) => x.precedence < y.precedence)
+        JSEvents.deferredCalls.sort((x, y) => y.precedence - x.precedence)
     },
     removeDeferredCalls(targetFunction) {
         JSEvents.deferredCalls = JSEvents.deferredCalls.filter(call => call.targetFunction != targetFunction)
@@ -12210,8 +12251,8 @@ var requestPointerLock = target => {
 };
 var _emscripten_exit_pointerlock = () => {
     JSEvents.removeDeferredCalls(requestPointerLock);
-    if (!document.exitPointerLock) return -1;
-    document.exitPointerLock();
+    if (!document.exitPointerLock || !document.pointerLockElement) return -1;
+    try { document.exitPointerLock(); } catch {}
     return 0
 };
 
@@ -13291,7 +13332,9 @@ var ASM_CONSTS = {
         try {
           SDL2.audioContext = new AudioCtx({ latencyHint: "interactive" });
         } catch {
-          SDL2.audioContext = new AudioCtx();
+          try {
+            SDL2.audioContext = new AudioCtx();
+          } catch {}
         }
       }
       if (SDL2.audioContext) {
@@ -13302,7 +13345,7 @@ var ASM_CONSTS = {
   },
   983028: () => {
     var SDL2 = Module["SDL2"];
-    return SDL2.audioContext.sampleRate;
+    return SDL2?.audioContext?.sampleRate || 44100;
   },
   983096: ($0, $1, $2, $3) => {
     var SDL2 = Module["SDL2"];
@@ -13381,7 +13424,7 @@ var ASM_CONSTS = {
       dynCall("vp", $2, [$3]);
     };
     SDL2.audio.scriptProcessorNode["connect"](SDL2.audioContext["destination"]);
-    if (SDL2.audioContext.state === "suspended") {
+    if (SDL2.audioContext.state === "suspended" || SDL2.audioContext.state === "interrupted") {
       SDL2.audio.silenceBuffer = SDL2.audioContext.createBuffer(
         $0,
         $1,
@@ -13390,8 +13433,8 @@ var ASM_CONSTS = {
       SDL2.audio.silenceBuffer.getChannelData(0).fill(0);
       var silence_callback = function () {
         if (typeof navigator.userActivation !== "undefined") {
-          if (navigator.userActivation.hasBeenActive) {
-            SDL2.audioContext.resume();
+          if (navigator.userActivation.hasBeenActive && SDL2.audioContext && (SDL2.audioContext.state === "suspended" || SDL2.audioContext.state === "interrupted")) {
+            try { SDL2.audioContext.resume().catch(() => {}); } catch {}
           }
         }
         SDL2.audio.currentOutputBuffer = SDL2.audio.silenceBuffer;
@@ -13435,17 +13478,12 @@ var ASM_CONSTS = {
     var numChannels = SDL2.audio.currentOutputBuffer["numberOfChannels"];
     for (var c = 0; c < numChannels; ++c) {
       var channelData = SDL2.audio.currentOutputBuffer["getChannelData"](c);
-      if (channelData.length != $1) {
-        throw (
-          "Web Audio output buffer length mismatch! Destination size: " +
-          channelData.length +
-          " samples vs expected " +
-          $1 +
-          " samples!"
-        );
-      }
-      for (var j = 0; j < $1; ++j) {
+      var copyLen = Math.min(channelData.length, $1);
+      for (var j = 0; j < copyLen; ++j) {
         channelData[j] = HEAPF32[buf + (j * numChannels + c)];
+      }
+      for (var j = copyLen; j < channelData.length; ++j) {
+        channelData[j] = 0;
       }
     }
   },
@@ -13485,7 +13523,7 @@ var ASM_CONSTS = {
       SDL2.audio === undefined &&
       SDL2.capture === undefined
     ) {
-      SDL2.audioContext.close();
+      try { SDL2.audioContext.close().catch(() => {}); } catch {}
       SDL2.audioContext = undefined;
     }
   },

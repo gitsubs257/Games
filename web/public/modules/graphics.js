@@ -322,7 +322,23 @@ var GL = {
             preserveDrawingBuffer: false,
             desynchronized: false
         }, webGLContextAttributes);
-        var ctx = optimizedAttrs.majorVersion > 1 ? canvas.getContext("webgl2", optimizedAttrs) : canvas.getContext("webgl", optimizedAttrs);
+        var ctx = null;
+        var tryGet = (ver, attrs) => {
+            try { return canvas.getContext(ver, attrs); } catch { return null; }
+        };
+        if (optimizedAttrs.majorVersion > 1) {
+            ctx = tryGet("webgl2", optimizedAttrs);
+            if (!ctx) {
+                var fallbackAttrs2 = Object.assign({}, optimizedAttrs, { powerPreference: "default", failIfMajorPerformanceCaveat: false });
+                ctx = tryGet("webgl2", fallbackAttrs2);
+                if (ctx) optimizedAttrs = fallbackAttrs2;
+            }
+        }
+        if (!ctx) {
+            var webgl1Attrs = Object.assign({}, optimizedAttrs, { majorVersion: 1, minorVersion: 0 });
+            ctx = tryGet("webgl", webgl1Attrs) || tryGet("webgl", Object.assign({}, webgl1Attrs, { powerPreference: "default", failIfMajorPerformanceCaveat: false }));
+            if (ctx) optimizedAttrs = webgl1Attrs;
+        }
         if (!ctx) return 0;
         var handle = GL.registerContext(ctx, optimizedAttrs);
         return handle
@@ -364,14 +380,16 @@ var GL = {
     },
     getContext: contextHandle => GL.contexts[contextHandle],
     deleteContext: contextHandle => {
-        if (GL.currentContext === GL.contexts[contextHandle]) {
+        var ctxObj = GL.contexts[contextHandle];
+        if (!ctxObj) return;
+        if (GL.currentContext === ctxObj) {
             GL.currentContext = null
         }
-        if (typeof JSEvents == "object") {
-            JSEvents.removeAllHandlersOnTarget(GL.contexts[contextHandle].GLctx.canvas)
+        if (typeof JSEvents == "object" && ctxObj.GLctx?.canvas) {
+            JSEvents.removeAllHandlersOnTarget(ctxObj.GLctx.canvas)
         }
-        if (GL.contexts[contextHandle]?.GLctx.canvas) {
-            GL.contexts[contextHandle].GLctx.canvas.GLctxObject = undefined
+        if (ctxObj.GLctx?.canvas) {
+            ctxObj.GLctx.canvas.GLctxObject = undefined
         }
         GL.contexts[contextHandle] = null
     },

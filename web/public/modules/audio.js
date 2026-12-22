@@ -200,7 +200,7 @@ var AL = {
         AL.updateSourceTime(src);
         for (var i = 1; i < src.audioQueue.length; i++) {
             var audioSrc = src.audioQueue[i];
-            audioSrc.stop()
+            try { audioSrc.stop() } catch {}
         }
         if (src.audioQueue.length > 1) {
             src.audioQueue.length = 1
@@ -208,7 +208,7 @@ var AL = {
     },
     stopSourceAudio: src => {
         for (var i = 0; i < src.audioQueue.length; i++) {
-            src.audioQueue[i].stop()
+            try { src.audioQueue[i].stop() } catch {}
         }
         src.audioQueue.length = 0
     },
@@ -427,11 +427,18 @@ var AL = {
             var slY = lPosY - posY;
             var slZ = lPosZ - posZ;
             var magSl = Math.sqrt(slX * slX + slY * slY + slZ * slZ);
-            var vls = (slX * lVelX + slY * lVelY + slZ * lVelZ) / magSl;
-            var vss = (slX * velX + slY * velY + slZ * velZ) / magSl;
-            vls = Math.min(vls, speedOfSound / dopplerFactor);
-            vss = Math.min(vss, speedOfSound / dopplerFactor);
-            src.dopplerShift = (speedOfSound - dopplerFactor * vls) / (speedOfSound - dopplerFactor * vss)
+            if (!magSl || !isFinite(magSl) || dopplerFactor === 0) {
+                src.dopplerShift = 1
+            } else {
+                var vls = (slX * lVelX + slY * lVelY + slZ * lVelZ) / magSl;
+                var vss = (slX * velX + slY * velY + slZ * velZ) / magSl;
+                var maxSpeed = speedOfSound / dopplerFactor;
+                vls = Math.min(vls, maxSpeed);
+                vss = Math.min(vss, maxSpeed);
+                var denom = speedOfSound - dopplerFactor * vss;
+                var shift = denom > 1e-4 ? (speedOfSound - dopplerFactor * vls) / denom : 1;
+                src.dopplerShift = isFinite(shift) && shift > 0 ? Math.min(shift, 4) : 1
+            }
         }
         if (src.dopplerShift !== oldShift) {
             AL.updateSourceRate(src)
@@ -2670,16 +2677,22 @@ var _alcCloseDevice = deviceId => {
 var autoResumeAudioContext = ctx => {
     var elements = [window, document, document.body, document.getElementById("canvas")].filter(Boolean);
     var events = ["keydown", "mousedown", "mouseup", "click", "pointerdown", "pointerup", "touchstart", "touchend"];
+    var needsResume = () => ctx && (ctx.state === "suspended" || ctx.state === "interrupted");
     var tryResume = () => {
-        if (!ctx || ctx.state !== "suspended") {
+        if (!needsResume()) {
             cleanup();
             return;
         }
-        ctx.resume().then(() => {
-            if (ctx.state !== "suspended") {
-                cleanup();
+        try {
+            var p = ctx.resume();
+            if (p && typeof p.then === "function") {
+                p.then(() => {
+                    if (!needsResume()) {
+                        cleanup();
+                    }
+                }).catch(() => {});
             }
-        }).catch(() => {});
+        } catch {}
     };
     var cleanup = () => {
         for (var element of elements) {
@@ -2693,7 +2706,7 @@ var autoResumeAudioContext = ctx => {
     }
     for (var element of elements) {
         for (var event of events) {
-            element.addEventListener(event, tryResume, true);
+            element.addEventListener(event, tryResume, { capture: true, passive: true });
         }
     }
 };

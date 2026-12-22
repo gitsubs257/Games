@@ -213,7 +213,12 @@ var Browser = {
         canvas.parentNode.insertBefore(canvasContainer, canvas);
         canvasContainer.appendChild(canvas);
         canvasContainer.requestFullscreen = canvasContainer["requestFullscreen"] || canvasContainer["mozRequestFullScreen"] || canvasContainer["msRequestFullscreen"] || (canvasContainer["webkitRequestFullscreen"] ? () => canvasContainer["webkitRequestFullscreen"](Element["ALLOW_KEYBOARD_INPUT"]) : null) || (canvasContainer["webkitRequestFullScreen"] ? () => canvasContainer["webkitRequestFullScreen"](Element["ALLOW_KEYBOARD_INPUT"]) : null);
-        canvasContainer.requestFullscreen()
+        if (canvasContainer.requestFullscreen) {
+            try {
+                var fsPromise = canvasContainer.requestFullscreen();
+                if (fsPromise && typeof fsPromise.catch === "function") fsPromise.catch(() => {});
+            } catch {}
+        }
     },
     exitFullscreen() {
         if (!Browser.isFullscreen) {
@@ -290,8 +295,8 @@ var Browser = {
         var scrollY = typeof window.scrollY != "undefined" ? window.scrollY : window.pageYOffset;
         var adjustedX = pageX - (scrollX + rect.left);
         var adjustedY = pageY - (scrollY + rect.top);
-        adjustedX = adjustedX * (canvas.width / rect.width);
-        adjustedY = adjustedY * (canvas.height / rect.height);
+        adjustedX = rect.width > 0 ? adjustedX * (canvas.width / rect.width) : 0;
+        adjustedY = rect.height > 0 ? adjustedY * (canvas.height / rect.height) : 0;
         return {
             x: adjustedX,
             y: adjustedY
@@ -439,7 +444,7 @@ var JSEvents = {
             precedence,
             argsList
         });
-        JSEvents.deferredCalls.sort((x, y) => x.precedence < y.precedence)
+        JSEvents.deferredCalls.sort((x, y) => y.precedence - x.precedence)
     },
     removeDeferredCalls(targetFunction) {
         JSEvents.deferredCalls = JSEvents.deferredCalls.filter(call => call.targetFunction != targetFunction)
@@ -725,8 +730,8 @@ var requestPointerLock = target => {
 };
 var _emscripten_exit_pointerlock = () => {
     JSEvents.removeDeferredCalls(requestPointerLock);
-    if (!document.exitPointerLock) return -1;
-    document.exitPointerLock();
+    if (!document.exitPointerLock || !document.pointerLockElement) return -1;
+    try { document.exitPointerLock(); } catch {}
     return 0
 };
 

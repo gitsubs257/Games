@@ -148,7 +148,9 @@ var ASM_CONSTS = {
         try {
           SDL2.audioContext = new AudioCtx({ latencyHint: "interactive" });
         } catch {
-          SDL2.audioContext = new AudioCtx();
+          try {
+            SDL2.audioContext = new AudioCtx();
+          } catch {}
         }
       }
       if (SDL2.audioContext) {
@@ -159,7 +161,7 @@ var ASM_CONSTS = {
   },
   983028: () => {
     var SDL2 = Module["SDL2"];
-    return SDL2.audioContext.sampleRate;
+    return SDL2?.audioContext?.sampleRate || 44100;
   },
   983096: ($0, $1, $2, $3) => {
     var SDL2 = Module["SDL2"];
@@ -238,7 +240,7 @@ var ASM_CONSTS = {
       dynCall("vp", $2, [$3]);
     };
     SDL2.audio.scriptProcessorNode["connect"](SDL2.audioContext["destination"]);
-    if (SDL2.audioContext.state === "suspended") {
+    if (SDL2.audioContext.state === "suspended" || SDL2.audioContext.state === "interrupted") {
       SDL2.audio.silenceBuffer = SDL2.audioContext.createBuffer(
         $0,
         $1,
@@ -247,8 +249,8 @@ var ASM_CONSTS = {
       SDL2.audio.silenceBuffer.getChannelData(0).fill(0);
       var silence_callback = function () {
         if (typeof navigator.userActivation !== "undefined") {
-          if (navigator.userActivation.hasBeenActive) {
-            SDL2.audioContext.resume();
+          if (navigator.userActivation.hasBeenActive && SDL2.audioContext && (SDL2.audioContext.state === "suspended" || SDL2.audioContext.state === "interrupted")) {
+            try { SDL2.audioContext.resume().catch(() => {}); } catch {}
           }
         }
         SDL2.audio.currentOutputBuffer = SDL2.audio.silenceBuffer;
@@ -292,17 +294,12 @@ var ASM_CONSTS = {
     var numChannels = SDL2.audio.currentOutputBuffer["numberOfChannels"];
     for (var c = 0; c < numChannels; ++c) {
       var channelData = SDL2.audio.currentOutputBuffer["getChannelData"](c);
-      if (channelData.length != $1) {
-        throw (
-          "Web Audio output buffer length mismatch! Destination size: " +
-          channelData.length +
-          " samples vs expected " +
-          $1 +
-          " samples!"
-        );
-      }
-      for (var j = 0; j < $1; ++j) {
+      var copyLen = Math.min(channelData.length, $1);
+      for (var j = 0; j < copyLen; ++j) {
         channelData[j] = HEAPF32[buf + (j * numChannels + c)];
+      }
+      for (var j = copyLen; j < channelData.length; ++j) {
+        channelData[j] = 0;
       }
     }
   },
@@ -342,7 +339,7 @@ var ASM_CONSTS = {
       SDL2.audio === undefined &&
       SDL2.capture === undefined
     ) {
-      SDL2.audioContext.close();
+      try { SDL2.audioContext.close().catch(() => {}); } catch {}
       SDL2.audioContext = undefined;
     }
   },

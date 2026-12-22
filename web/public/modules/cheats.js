@@ -15,11 +15,13 @@
             right: 0;
             width: ${isTouch ? '100vw' : '340px'};
             height: 100vh;
+            height: 100dvh;
             background: rgba(10, 10, 10, 0.95);
+            -webkit-backdrop-filter: blur(15px);
             backdrop-filter: blur(15px);
             color: #eee;
             font-family: 'Consolas', 'Monaco', monospace;
-            padding: ${isTouch ? '15px 15px 150px 15px' : '20px 20px 100px 20px'};
+            padding: ${isTouch ? 'max(15px, env(safe-area-inset-top)) max(15px, env(safe-area-inset-right)) max(150px, env(safe-area-inset-bottom)) max(15px, env(safe-area-inset-left))' : '20px 20px 100px 20px'};
             z-index: 10000;
             display: none;
             flex-direction: column;
@@ -49,8 +51,10 @@
             align-items: center;
             justify-content: center;
             cursor: pointer;
+            -webkit-backdrop-filter: blur(5px);
             backdrop-filter: blur(5px);
             touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
         }
         #cheat-toggle-btn:active {
             background: rgba(255, 0, 255, 0.6);
@@ -523,6 +527,7 @@
 
     // Get fresh DataView, handling buffer growth/detachment
     function getView() {
+        if (typeof HEAPU8 === 'undefined') return null;
         const buf = HEAPU8.buffer;
         if (lastBuffer !== buf) {
             lastBuffer = buf;
@@ -576,8 +581,8 @@
             if (h.handlerFunc && !h._wrapped) {
                 const originalHandler = h.handlerFunc;
                 h.handlerFunc = function(e) {
-                    if (menuOpen && !e._isCheat && (h.eventTypeString.startsWith('key') || h.eventTypeString.startsWith('mouse') || h.eventTypeString.startsWith('touch'))) {
-                        if (e && e.key === 'F3') return originalHandler.apply(this, arguments);
+                    if (menuOpen && e && !e._isCheat && h.eventTypeString && (h.eventTypeString.startsWith('key') || h.eventTypeString.startsWith('mouse') || h.eventTypeString.startsWith('touch'))) {
+                        if (e.key === 'F3') return originalHandler.apply(this, arguments);
                         return;
                     }
                     return originalHandler.apply(this, arguments);
@@ -602,11 +607,13 @@
         toggleBtn.classList.toggle('active', menuOpen);
         
         if (menuOpen) {
-            if (document.pointerLockElement) document.exitPointerLock();
+            if (document.pointerLockElement && document.exitPointerLock) {
+                try { document.exitPointerLock(); } catch {}
+            }
             document.body.style.cursor = 'default';
-            if (Module.canvas) Module.canvas.style.cursor = 'default';
+            if (window.Module?.canvas) window.Module.canvas.style.cursor = 'default';
         } else {
-            if (Module.canvas) Module.canvas.style.cursor = 'none';
+            if (window.Module?.canvas) window.Module.canvas.style.cursor = 'none';
             document.body.style.cursor = 'none';
         }
     }
@@ -639,7 +646,8 @@
         toggleBtn.style.left = x + 'px';
         toggleBtn.style.top = y + 'px';
     };
-    const savedPos = localStorage.getItem('cheat-toggle-pos');
+    let savedPos = null;
+    try { savedPos = localStorage.getItem('cheat-toggle-pos'); } catch {}
     if (savedPos) {
         try {
             const pos = JSON.parse(savedPos);
@@ -710,10 +718,12 @@
             if (toggleBtnDragging) {
                 // Save position
                 const rect = toggleBtn.getBoundingClientRect();
-                localStorage.setItem('cheat-toggle-pos', JSON.stringify({
-                    left: rect.left,
-                    top: rect.top
-                }));
+                try {
+                    localStorage.setItem('cheat-toggle-pos', JSON.stringify({
+                        left: rect.left,
+                        top: rect.top
+                    }));
+                } catch {}
             } else {
                 // It was a tap, not a drag - toggle menu
                 toggleMenu();
@@ -766,7 +776,8 @@
     }, true);
 
     function updateStatus(text) {
-        document.getElementById('ce-status').textContent = text;
+        const el = document.getElementById('ce-status');
+        if (el) el.textContent = text;
     }
 
     function checkMatch(view, addr, type, val, tolerance = 0.5) {

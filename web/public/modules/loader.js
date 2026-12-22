@@ -90,7 +90,12 @@
             }
             async function processPackageData(arrayBuffer) {
                 assert(arrayBuffer, "Loading data file failed.");
-                assert(arrayBuffer.constructor.name === ArrayBuffer.name, "bad input to processPackageData " + arrayBuffer.constructor.name);
+                assert(
+                    arrayBuffer instanceof ArrayBuffer ||
+                    (typeof SharedArrayBuffer !== "undefined" && arrayBuffer instanceof SharedArrayBuffer) ||
+                    Object.prototype.toString.call(arrayBuffer) === "[object ArrayBuffer]",
+                    "bad input to processPackageData " + (arrayBuffer && arrayBuffer.constructor ? arrayBuffer.constructor.name : typeof arrayBuffer)
+                );
                 var byteArray = new Uint8Array(arrayBuffer);
                 for (var file of metadata["files"]) {
                     var name = file["filename"];

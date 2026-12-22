@@ -136,6 +136,7 @@ async function tryReadFromOPFS(request, pathname) {
 
         const range = parseRange(request.headers.get('Range'), file.size);
         if (range) {
+            headers.delete('Content-Encoding');
             headers.set('Content-Range', `bytes ${range.start}-${range.end}/${file.size}`);
             headers.set('Content-Length', String(range.end - range.start + 1));
             return new Response(file.slice(range.start, range.end + 1), {
@@ -217,7 +218,7 @@ async function serveEngineAsset(event) {
             return cached;
         }
         const netResp = await fetch(request);
-        if (netResp.ok) {
+        if (netResp.status === 200) {
             event.waitUntil(cache.put(request, netResp.clone()).catch(() => {}));
         }
         return netResp;

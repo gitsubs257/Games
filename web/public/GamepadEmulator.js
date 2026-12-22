@@ -181,7 +181,7 @@ class GamepadStateTracker {
 		this.gamepadButtonChangeListeners = [];
 		this.gamepadAxisChangeListeners = [];
 
-		navigator.gamepadInputEmulation = "gamepad";
+		try { navigator.gamepadInputEmulation = "gamepad"; } catch {}
 
 		this._requestAnimationFrame = window.requestAnimationFrame ||
 			window.mozRequestAnimationFrame ||
@@ -411,16 +411,17 @@ class GamepadStateTracker {
 }
 
 function normalizeVector(x, y, maxDistance) {
+	const safeMax = maxDistance > 0 ? maxDistance : 1;
 	const distance = Math.sqrt(x * x + y * y);
-	if (distance > maxDistance) {
+	if (distance > safeMax) {
 		return {
 			x: x / distance,
 			y: y / distance
 		};
 	} else {
 		return {
-			x: x / maxDistance,
-			y: y / maxDistance
+			x: x / safeMax,
+			y: y / safeMax
 		};
 	}
 }
@@ -487,11 +488,11 @@ class GamepadEmulator {
 			id: "Emulated Gamepad " + index + " (Xinput STANDARD GAMEPAD)",
 			mapping: "standard",
 			index: index,
-			buttons: new Array(buttonCount).fill({
+			buttons: Array.from({ length: buttonCount }, () => ({
 				pressed: false,
 				value: 0,
 				touched: false
-			}, 0, buttonCount),
+			})),
 			axes: new Array(axisCount).fill(0, 0, axisCount),
 			hapticActuators: []
 		};
@@ -607,12 +608,15 @@ class GamepadEmulator {
 			}
 
 			const onTouchStart = (e) => {
-				const target = e.changedTouches[0].target;
-				if (target === tapTarget || target.parentElement === tapTarget) {
-					e.preventDefault();
+				for (let t = 0; t < e.changedTouches.length; t++) {
+					const target = e.changedTouches[t].target;
+					if (target === tapTarget || target?.parentElement === tapTarget) {
+						e.preventDefault();
+						break;
+					}
 				}
 			};
-			window.addEventListener("touchstart", onTouchStart, {
+			tapTarget.addEventListener("touchstart", onTouchStart, {
 				passive: false
 			});
 
@@ -637,15 +641,28 @@ class GamepadEmulator {
 			};
 			tapTarget.addEventListener("pointercancel", onPointerCancel);
 
+			const onVisibilityReset = () => {
+				if (document.hidden) {
+					this.PressButton(gamepadIndex, buttonIndices, 0, false);
+				}
+			};
+			const onPageHideReset = () => {
+				this.PressButton(gamepadIndex, buttonIndices, 0, false);
+			};
+			document.addEventListener("visibilitychange", onVisibilityReset);
+			window.addEventListener("pagehide", onPageHideReset);
+
 			if (config.type === ControlType.onOff) {
 				const onPointerDown = (e) => {
 					e.preventDefault();
 					this.PressButton(gamepadIndex, buttonIndices, 1, true);
-					if (config.lockTargetWhilePressed) {
-						tapTarget.setPointerCapture(e.pointerId);
-					} else {
-						tapTarget.releasePointerCapture(e.pointerId);
-					}
+					try {
+						if (config.lockTargetWhilePressed) {
+							tapTarget.setPointerCapture(e.pointerId);
+						} else {
+							tapTarget.releasePointerCapture(e.pointerId);
+						}
+					} catch {}
 				};
 				tapTarget.addEventListener("pointerdown", onPointerDown);
 
@@ -655,7 +672,9 @@ class GamepadEmulator {
 				tapTarget.addEventListener("pointerup", onPointerUp);
 
 				cleanupFuncs.push(() => {
-					window.removeEventListener("touchstart", onTouchStart);
+					tapTarget.removeEventListener("touchstart", onTouchStart);
+					document.removeEventListener("visibilitychange", onVisibilityReset);
+					window.removeEventListener("pagehide", onPageHideReset);
 					tapTarget.removeEventListener("pointerenter", onPointerEnter);
 					tapTarget.removeEventListener("pointerleave", onPointerLeave);
 					tapTarget.removeEventListener("pointerdown", onPointerDown);
@@ -671,11 +690,22 @@ class GamepadEmulator {
 				});
 
 				cleanupFuncs.push(() => {
-					window.removeEventListener("touchstart", onTouchStart);
+					tapTarget.removeEventListener("touchstart", onTouchStart);
+					document.removeEventListener("visibilitychange", onVisibilityReset);
+					window.removeEventListener("pagehide", onPageHideReset);
 					tapTarget.removeEventListener("pointerenter", onPointerEnter);
 					tapTarget.removeEventListener("pointerleave", onPointerLeave);
 					tapTarget.removeEventListener("pointercancel", onPointerCancel);
 					removeDragListener();
+				});
+			} else {
+				cleanupFuncs.push(() => {
+					tapTarget.removeEventListener("touchstart", onTouchStart);
+					document.removeEventListener("visibilitychange", onVisibilityReset);
+					window.removeEventListener("pagehide", onPageHideReset);
+					tapTarget.removeEventListener("pointerenter", onPointerEnter);
+					tapTarget.removeEventListener("pointerleave", onPointerLeave);
+					tapTarget.removeEventListener("pointercancel", onPointerCancel);
 				});
 			}
 		}
@@ -777,6 +807,7 @@ class GamepadEmulator {
 		};
 
 		const onPointerDown = (e) => {
+			if (activePointerId !== -1) return;
 			e.preventDefault();
 			startPos.startX = e.clientX;
 			startPos.startY = e.clientY;
@@ -796,23 +827,35 @@ class GamepadEmulator {
 			document.addEventListener("pointercancel", onPointerUp, false);
 		};
 
-		config.tapTarget.addEventListener("pointerdown", onPointerDown);
-
 		const onTouchStart = (e) => {
-			if (e.changedTouches[0]?.target === config.tapTarget) {
-				e.preventDefault();
+			for (let t = 0; t < e.changedTouches.length; t++) {
+				if (e.changedTouches[t]?.target === config.tapTarget) {
+					e.preventDefault();
+					break;
+				}
 			}
 		};
 
-		window.addEventListener("touchstart", onTouchStart, {
+		const onVisibilityChange = () => {
+			if (document.hidden) cleanupDrag();
+		};
+
+		config.tapTarget.addEventListener("pointerdown", onPointerDown);
+		config.tapTarget.addEventListener("touchstart", onTouchStart, {
 			passive: false
 		});
+		config.tapTarget.addEventListener("lostpointercapture", cleanupDrag);
 		window.addEventListener("blur", cleanupDrag);
+		window.addEventListener("pagehide", cleanupDrag);
+		document.addEventListener("visibilitychange", onVisibilityChange);
 
 		return function cleanup() {
 			cleanupDrag();
-			window.removeEventListener("touchstart", onTouchStart);
+			config.tapTarget.removeEventListener("touchstart", onTouchStart);
+			config.tapTarget.removeEventListener("lostpointercapture", cleanupDrag);
 			window.removeEventListener("blur", cleanupDrag);
+			window.removeEventListener("pagehide", cleanupDrag);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
 			config.tapTarget.removeEventListener("pointerdown", onPointerDown);
 		};
 	}
@@ -828,7 +871,7 @@ class GamepadEmulator {
 			if (key === "axes") {
 				const axes = new Array(axisCount);
 				for (let i = 0; i < axisCount; i++) {
-					axes[i] = Number(gamepad.axes[i]);
+					axes[i] = Number(gamepad.axes[i]) || 0;
 				}
 				defineProperty(clone, "axes", {
 					value: axes,
@@ -1026,6 +1069,7 @@ class GamepadEmulator {
 			return [];
 		};
 
+		try {
 		Object.defineProperty(navigator, "getGamepads", {
 			configurable: true,
 			value: function() {
@@ -1114,6 +1158,7 @@ class GamepadEmulator {
 				return result;
 			}
 		});
+		} catch {}
 	}
 
 	cleanup() {

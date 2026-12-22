@@ -39,8 +39,8 @@ const writeStorage = (key, value) => {
 const isNativeTouchDevice = () => {
     const mobileUa = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
     const iPadOs = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
-    const coarse = window.matchMedia('(pointer: coarse)').matches ||
-        window.matchMedia('(any-pointer: coarse)').matches;
+    const coarse = window.matchMedia?.('(pointer: coarse)')?.matches ||
+        window.matchMedia?.('(any-pointer: coarse)')?.matches;
     return (mobileUa || iPadOs) && (coarse || navigator.maxTouchPoints > 0);
 };
 
@@ -171,7 +171,7 @@ async function resumeAudioContexts() {
     }
 
     for (const context of contexts) {
-        if (context?.state === "suspended") {
+        if (context?.state === "suspended" || context?.state === "interrupted") {
             try {
                 await context.resume();
             } catch (error) {
@@ -234,24 +234,50 @@ async function loadData() {
     }
 
     const total = dataSize || Number(response.headers.get("Content-Length")) || 0;
+    // Fallback for WebViews/browsers without ReadableStream response.body
+    if (!response.body || typeof response.body.getReader !== "function") {
+        const ab = await response.arrayBuffer();
+        if (typeof setStatus === "function") {
+            setStatus(`Downloading...(${ab.byteLength}/${ab.byteLength})`);
+        }
+        return new Uint8Array(ab);
+    }
+
     const reader = response.body.getReader();
     let receivedLength = 0;
-    const chunks = [];
+    // Pre-allocate a single buffer when Content-Length / package size is known
+    // to cut peak loading RAM in half on mobile & low-memory devices.
+    let singleBuffer = total > 0 ? new Uint8Array(total) : null;
+    const chunks = singleBuffer ? null : [];
     let lastProgressUpdate = 0;
 
     while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        chunks.push(value);
+        if (singleBuffer) {
+            if (receivedLength + value.length <= singleBuffer.length) {
+                singleBuffer.set(value, receivedLength);
+            } else {
+                const grown = new Uint8Array(receivedLength + value.length);
+                grown.set(singleBuffer.subarray(0, receivedLength), 0);
+                grown.set(value, receivedLength);
+                singleBuffer = grown;
+            }
+        } else {
+            chunks.push(value);
+        }
         receivedLength += value.length;
         const now = performance.now();
         if (typeof setStatus === "function" && (now - lastProgressUpdate > 60)) {
             lastProgressUpdate = now;
-            setStatus(`Downloading...(${Math.min(receivedLength, total)}/${total})`);
+            setStatus(`Downloading...(${Math.min(receivedLength, total || receivedLength)}/${total || receivedLength})`);
         }
     }
     if (typeof setStatus === "function") {
-        setStatus(`Downloading...(${total}/${total})`);
+        setStatus(`Downloading...(${receivedLength}/${total || receivedLength})`);
+    }
+    if (singleBuffer) {
+        return receivedLength === singleBuffer.length ? singleBuffer : singleBuffer.slice(0, receivedLength);
     }
     const buffer = new Uint8Array(receivedLength);
     let position = 0;
@@ -267,30 +293,54 @@ async function startGame(e) {
     await window.vcController?.connect();
     await resumeAudioContexts();
 
-    if ((autoFullScreen || isTouch) && document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen().catch(() => {});
+    const docEl = document.documentElement;
+    const requestFs = docEl.requestFullscreen || docEl.webkitRequestFullscreen;
+    if ((autoFullScreen || isTouch) && requestFs) {
+        try {
+            const fsRes = requestFs.call(docEl);
+            if (fsRes && typeof fsRes.catch === 'function') await fsRes.catch(() => {});
+        } catch {}
     }
     if (isTouch) {
-        screen.orientation?.lock?.('landscape').catch(() => {});
+        try { screen.orientation?.lock?.('landscape')?.catch?.(() => {}); } catch {}
     }
 
-    document.querySelector('.start-container').style.display = 'none';
-    document.querySelector('.disclaimer').style.display = 'none';
-    document.querySelector('.developed-by').style.display = 'none';
-
+    const startContainer = document.querySelector('.start-container');
+    const disclaimerEl = document.querySelector('.disclaimer');
+    const developedByEl = document.querySelector('.developed-by');
+    const clickToPlayEl = document.querySelector('.click-to-play');
+    const loaderContainerEl = document.querySelector('.loader-container');
     const loadingScreen = document.querySelector('.loading-screen');
-    document.querySelector('.click-to-play').style.display = 'none';
-    document.querySelector('.loader-container').style.display = "flex";
-    loadingScreen.hidden = false;
 
-    // Fetch & compile WASM simultaneously with downloading core game package
-    const wasmPromise = warmupEngine();
-    const [, dataBuffer] = await Promise.all([
-        window.vcUserData?.prepareLaunch(),
-        loadData(),
-    ]);
-    loadingScreen.hidden = true;
-    loadGame(dataBuffer, wasmPromise);
+    if (startContainer) startContainer.style.display = 'none';
+    if (disclaimerEl) disclaimerEl.style.display = 'none';
+    if (developedByEl) developedByEl.style.display = 'none';
+    if (clickToPlayEl) clickToPlayEl.style.display = 'none';
+    if (loaderContainerEl) loaderContainerEl.style.display = "flex";
+    if (loadingScreen) loadingScreen.hidden = false;
+
+    try {
+        // Fetch & compile WASM simultaneously with downloading core game package
+        const wasmPromise = warmupEngine();
+        const [, dataBuffer] = await Promise.all([
+            window.vcUserData?.prepareLaunch(),
+            loadData(),
+        ]);
+        if (loadingScreen) loadingScreen.hidden = true;
+        loadGame(dataBuffer, wasmPromise);
+    } catch (err) {
+        console.error('[startGame] Launch failed:', err);
+        if (loadingScreen) loadingScreen.hidden = true;
+        if (startContainer) startContainer.style.display = '';
+        if (disclaimerEl) disclaimerEl.style.display = '';
+        if (developedByEl) developedByEl.style.display = '';
+        if (clickToPlayEl) clickToPlayEl.style.display = '';
+        const errBox = document.getElementById('setup-error');
+        if (errBox) {
+            errBox.style.display = 'block';
+            errBox.textContent = t("errors.generic", { message: err?.message || String(err) });
+        }
+    }
 }
 
 function setStatus(text) {
@@ -349,8 +399,8 @@ function resolveInitialResolution() {
 function updateCanvasFit(targetWidth, targetHeight) {
     const canvas = document.getElementById('canvas');
     if (!canvas || !document.body.classList.contains('gameIsStarted')) return;
-    const vw = window.visualViewport?.width || window.innerWidth || 1280;
-    const vh = window.visualViewport?.height || window.innerHeight || 720;
+    const vw = Math.max(1, window.visualViewport?.width || window.innerWidth || 1280);
+    const vh = Math.max(1, window.visualViewport?.height || window.innerHeight || 720);
     if (!targetWidth || !targetHeight) {
         canvas.style.width = '100%';
         canvas.style.height = '100%';
@@ -420,7 +470,7 @@ async function loadGame(data, wasmPromise) {
             try {
                 const path = Module.FS.lookupPath("/vc-assets/local/revc.ini");
                 if (path && path.node && path.node.contents) {
-                    localStorage.setItem('vcsky.revc.ini', textDecoder.decode(path.node.contents));
+                    writeStorage('vcsky.revc.ini', textDecoder.decode(path.node.contents));
                 }
             } catch (e) {
                 console.error('syncRevcIni error:', e);
@@ -436,8 +486,11 @@ async function loadGame(data, wasmPromise) {
         canvas: function () {
             const canvas = document.getElementById('canvas');
             canvas.addEventListener('webglcontextlost', (e) => {
-                statusElement.textContent = t("loader.webglLost");
+                if (statusElement) statusElement.textContent = t("loader.webglLost");
                 e.preventDefault();
+            });
+            canvas.addEventListener('webglcontextrestored', () => {
+                if (statusElement) statusElement.textContent = '';
             });
             canvas.addEventListener('pointerdown', () => {
                 resumeAudioContexts();
@@ -460,8 +513,10 @@ async function loadGame(data, wasmPromise) {
         return receiveInstance(instance, compiled);
     };
     window.onerror = (message) => {
-        Module.setStatus(t("errors.generic", { message }));
-        spinnerElement.hidden = true;
+        if (typeof Module.setStatus === 'function' && statusElement && spinnerElement) {
+            Module.setStatus(t("errors.generic", { message }));
+            spinnerElement.hidden = true;
+        }
     };
     Module.arguments = window.location.search
         .slice(1)
@@ -491,26 +546,50 @@ async function loadGame(data, wasmPromise) {
     window.visualViewport?.addEventListener('resize', onViewportChange);
 
     const hudFullscreenBtn = document.getElementById('hud-fullscreen-btn');
+    const fsSupported = Boolean(
+        document.fullscreenEnabled ||
+        document.webkitFullscreenEnabled ||
+        document.documentElement.requestFullscreen ||
+        document.documentElement.webkitRequestFullscreen
+    );
     if (hudFullscreenBtn) {
-        const syncFsBtnState = () => {
-            hudFullscreenBtn.classList.toggle('active', Boolean(document.fullscreenElement));
-        };
-        document.addEventListener('fullscreenchange', () => {
-            syncFsBtnState();
-            onViewportChange();
-        });
-        hudFullscreenBtn.addEventListener('click', async (ev) => {
-            ev.stopPropagation();
-            if (document.fullscreenElement) {
-                await document.exitFullscreen?.().catch(() => {});
-            } else {
-                await document.documentElement.requestFullscreen?.().catch(() => {});
-                if (isTouch) {
-                    screen.orientation?.lock?.('landscape').catch(() => {});
+        if (!fsSupported) {
+            hudFullscreenBtn.style.display = 'none';
+        } else {
+            const syncFsBtnState = () => {
+                const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+                hudFullscreenBtn.classList.toggle('active', Boolean(fsEl));
+            };
+            document.addEventListener('fullscreenchange', () => {
+                syncFsBtnState();
+                onViewportChange();
+            });
+            document.addEventListener('webkitfullscreenchange', () => {
+                syncFsBtnState();
+                onViewportChange();
+            });
+            hudFullscreenBtn.addEventListener('click', async (ev) => {
+                ev.stopPropagation();
+                const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+                if (fsEl) {
+                    const exitFs = document.exitFullscreen || document.webkitExitFullscreen;
+                    try {
+                        const r = exitFs?.call(document);
+                        if (r && typeof r.catch === 'function') await r.catch(() => {});
+                    } catch {}
+                } else {
+                    const reqFs = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
+                    try {
+                        const r = reqFs?.call(document.documentElement);
+                        if (r && typeof r.catch === 'function') await r.catch(() => {});
+                    } catch {}
+                    if (isTouch) {
+                        try { screen.orientation?.lock?.('landscape')?.catch?.(() => {}); } catch {}
+                    }
                 }
-            }
-        });
-        syncFsBtnState();
+            });
+            syncFsBtnState();
+        }
     }
 
     const emulator = new GamepadEmulator();
@@ -549,6 +628,7 @@ async function loadGame(data, wasmPromise) {
     };
     window.addEventListener('resize', updateStickDrag);
     window.addEventListener('orientationchange', updateStickDrag);
+    window.visualViewport?.addEventListener('resize', updateStickDrag);
 
     emulator.AddDisplayButtonEventListeners(0, [{
         buttonIndex: 9,
@@ -653,7 +733,8 @@ if (fpsCapSelect) {
 
 const resolutionSelect = document.getElementById('resolution-select');
 if (resolutionSelect) {
-    resolutionSelect.value = readStorage(RES_KEY, 'auto');
+    const savedRes = readStorage(RES_KEY, 'auto');
+    resolutionSelect.value = [...resolutionSelect.options].some((o) => o.value === savedRes) ? savedRes : 'auto';
     resolutionSelect.addEventListener('change', (e) => {
         writeStorage(RES_KEY, e.target.value);
     });
@@ -855,7 +936,7 @@ UNKNOWN_ACTION=
 `;
 
 const revc_ini = (() => {
-    const cached = localStorage.getItem('vcsky.revc.ini');
+    const cached = readStorage('vcsky.revc.ini', null);
     if (cached) {
         return cached;
     }
