@@ -1587,7 +1587,7 @@ export class ArenaRenderer {
       }
       this.camera.lookAt(this.camLook);
 
-      const targetFov = boosted ? 72 : 62;
+      const targetFov = boosted ? 68 : 60;
       if (Math.abs(this.camera.fov - targetFov) > 0.2) {
         this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 7);
         this.camera.updateProjectionMatrix();

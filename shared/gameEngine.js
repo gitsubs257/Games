@@ -20,14 +20,14 @@ import {
 
 const BOX_RESPAWN_TIME = 6.0;
 const BOX_RADIUS = 2.0;
-const MAX_SPEED = 32;
-const BOOST_SPEED = 49;
-const REVERSE_SPEED = 14;
-const ACCEL = 42;
-const BRAKE_DECEL = 52;
-const COAST_DRAG = 18;
-const TURN_RATE = 2.65;
-const DRIFT_TURN_BONUS = 1.48;
+const MAX_SPEED = 20;
+const BOOST_SPEED = 30;
+const REVERSE_SPEED = 10;
+const ACCEL = 24;
+const BRAKE_DECEL = 36;
+const COAST_DRAG = 14;
+const TURN_RATE = 2.05;
+const DRIFT_TURN_BONUS = 1.28;
 const GRAVITY = 42;
 
 function wrapAngle(a) {
@@ -605,8 +605,8 @@ export class GameEngine {
     const diff = wrapAngle(targetAngle - p.angle);
 
     p.input.throttle = Math.abs(diff) > 1.8 ? 0.5 : 1;
-    p.input.steer = clamp(diff * 2.0, -1, 1);
-    p.input.drift = Math.abs(diff) > 0.75 && p.speed > 17;
+    p.input.steer = clamp(diff * 1.65, -1, 1);
+    p.input.drift = Math.abs(diff) > 0.78 && p.speed > 12;
     if (wantFire && p.fireCooldown <= 0) {
       p.input.fire = true;
       p.input.fireJustPressed = true;
@@ -647,11 +647,11 @@ export class GameEngine {
     }
     p.speed = clamp(p.speed, -REVERSE_SPEED, topSpeed);
     if (p.nitroTimer > 0 && p.speed < BOOST_SPEED * 0.88) {
-      p.speed = Math.min(BOOST_SPEED, p.speed + 65 * dt);
+      p.speed = Math.min(BOOST_SPEED, p.speed + 38 * dt);
     }
 
     // Drift & mini-turbo charge
-    const wantDrift = input.drift && p.speed > 11 && p.y <= 0.1;
+    const wantDrift = input.drift && p.speed > 8 && p.y <= 0.1;
     if (wantDrift && !p.drifting && Math.abs(input.steer) > 0.15) {
       p.drifting = true;
       p.driftDir = input.steer > 0 ? 1 : -1;
@@ -678,11 +678,11 @@ export class GameEngine {
     }
 
     // Steering
-    const speedFactor = clamp(Math.abs(p.speed) / 9, 0, 1);
+    const speedFactor = clamp(Math.abs(p.speed) / 7, 0, 1);
     const reverseSign = p.speed >= -0.2 ? 1 : -1;
     let effectiveSteer = input.steer;
     if (p.drifting) {
-      effectiveSteer = p.driftDir * 0.68 + input.steer * 0.55;
+      effectiveSteer = p.driftDir * 0.62 + input.steer * 0.48;
       p.angle = wrapAngle(p.angle + effectiveSteer * TURN_RATE * DRIFT_TURN_BONUS * speedFactor * dt);
     } else {
       p.angle = wrapAngle(p.angle + effectiveSteer * TURN_RATE * speedFactor * reverseSign * dt);
@@ -690,10 +690,10 @@ export class GameEngine {
     p.steerVisual = input.steer;
     p.wheelSpin += p.speed * dt * 0.9;
 
-    // Velocity blending for snappy drift slide
+    // Velocity blending for smooth, controllable grip
     const targetVx = Math.cos(p.angle) * p.speed;
     const targetVz = Math.sin(p.angle) * p.speed;
-    const grip = p.drifting ? 4.2 : 11.5;
+    const grip = p.drifting ? 5.8 : 13.0;
     p.vx += (targetVx - p.vx) * Math.min(1, grip * dt);
     p.vz += (targetVz - p.vz) * Math.min(1, grip * dt);
 
