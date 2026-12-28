@@ -12,6 +12,20 @@ import { SoundEngine } from "./audio.js";
 import { NetClient } from "./net.js";
 import { ArenaRenderer } from "./renderer.js";
 
+// Clean up any stale service worker / caches from the previous app on this origin
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.getRegistrations?.().then((regs) => {
+    for (const r of regs) r.unregister().catch(() => {});
+  }).catch(() => {});
+}
+if ("caches" in window) {
+  caches.keys?.().then((keys) => {
+    for (const k of keys) {
+      if (k.startsWith("vc-")) caches.delete(k).catch(() => {});
+    }
+  }).catch(() => {});
+}
+
 // ─── DOM helpers ──────────────────────────────────────────────────
 const $ = (id) => document.getElementById(id);
 
