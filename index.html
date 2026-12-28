@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#0b1020" />
+    <title>Smash Kartz — 10-Player Multiplayer Arena</title>
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/vendor/three.module.min.js"
+        }
+      }
+    </script>
+    <script src="/vendor/peerjs.min.js"></script>
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Portrait rotation hint for touch devices during gameplay -->
+    <div id="rotate-hint" class="rotate-hint">
+      <span>↻</span> Rotate to landscape for best play
+    </div>
+
+    <!-- LANDING SCREEN (Live 3D arena orbiting behind!) -->
+    <div id="screen-home" class="screen">
+      <div class="home-card">
+        <div class="brand">
+          <div class="brand-badge">10-PLAYER ONLINE ARENA</div>
+          <h1>SMASH <span>KARTZ</span></h1>
+          <p class="tagline">Create a room, share your code, and battle up to 10 friends with rockets, bombs, shields &amp; mega nitro!</p>
+        </div>
+
+        <div class="profile-row">
+          <div class="field grow">
+            <label for="input-name">Player Name</label>
+            <input id="input-name" type="text" maxlength="16" placeholder="Your racer name" autocomplete="nickname" />
+          </div>
+          <div class="field">
+            <label for="select-hat">Hat</label>
+            <select id="select-hat"></select>
+          </div>
+          <div class="field">
+            <label for="select-quality">Graphics</label>
+            <select id="select-quality">
+              <option value="auto">Auto</option>
+              <option value="smooth">Smooth</option>
+              <option value="balanced">Balanced</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Kart Color</label>
+          <div id="color-picker" class="color-picker"></div>
+        </div>
+
+        <div class="action-grid">
+          <button id="btn-create" class="btn btn-primary" type="button">
+            <span>🏁</span> Create Room (10 Max)
+          </button>
+
+          <div class="join-box">
+            <input
+              id="input-room-code"
+              type="text"
+              maxlength="5"
+              placeholder="ROOM CODE"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+            />
+            <button id="btn-join" class="btn btn-cyan" type="button">Join</button>
+          </div>
+        </div>
+
+        <div id="home-error" class="error-banner" hidden></div>
+        <div id="home-status" class="status-line" hidden>Connecting...</div>
+
+        <div class="controls-strip">
+          <span><kbd>WASD</kbd>/<kbd>Arrows</kbd> Drive</span>
+          <span><kbd>Shift</kbd> Drift</span>
+          <span><kbd>Space</kbd>/<kbd>Click</kbd> Fire</span>
+          <span><kbd>Tab</kbd> Scores</span>
+          <span><kbd>M</kbd> Mute</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- LOBBY SCREEN -->
+    <div id="screen-lobby" class="screen" hidden>
+      <div class="lobby-card">
+        <div class="lobby-header">
+          <div>
+            <div class="mini-label">ROOM CODE</div>
+            <div class="room-code-row">
+              <span id="lobby-code" class="room-code">-----</span>
+              <button id="btn-copy-code" class="btn-chip" type="button">Copy Code</button>
+              <button id="btn-copy-link" class="btn-chip" type="button">Copy Link</button>
+            </div>
+          </div>
+          <div class="lobby-meta">
+            <span id="lobby-transport" class="badge">P2P</span>
+            <span id="lobby-count" class="badge badge-cyan">1 / 10</span>
+            <button id="btn-leave-lobby" class="btn-chip btn-danger" type="button">Leave</button>
+          </div>
+        </div>
+
+        <div class="lobby-body">
+          <div class="lobby-players-col">
+            <div class="section-title">Racers in Room (Max 10)</div>
+            <ul id="lobby-player-list" class="player-list"></ul>
+          </div>
+
+          <div class="lobby-settings-col">
+            <div class="section-title">Match Settings</div>
+            <div class="field">
+              <label for="lobby-arena">Arena</label>
+              <select id="lobby-arena"></select>
+            </div>
+            <div class="field">
+              <label for="lobby-mode">Mode</label>
+              <select id="lobby-mode"></select>
+            </div>
+            <label class="toggle-row" for="lobby-bot-fill">
+              <span>Fill with AI Bots</span>
+              <input id="lobby-bot-fill" type="checkbox" checked />
+            </label>
+            <div class="field">
+              <label for="lobby-bot-count">Extra Bots (<span id="lobby-bot-count-val">5</span>)</label>
+              <input id="lobby-bot-count" type="range" min="0" max="9" value="5" />
+            </div>
+            <div id="lobby-host-note" class="helper-note"></div>
+            <button id="btn-start-match" class="btn btn-primary btn-big" type="button">
+              🚀 START MATCH
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- GAMEPLAY HUD -->
+    <div id="hud" class="hud" hidden>
+      <div class="hud-top">
+        <div class="hud-top-left">
+          <div class="hp-wrap">
+            <div class="hp-label">HP <span id="hud-hp-val">100</span></div>
+            <div class="hp-bar"><div id="hud-hp-fill"></div></div>
+          </div>
+          <div class="stats-pill">
+            <span>⚔️ <strong id="hud-kills">0</strong></span>
+            <span>💀 <strong id="hud-deaths">0</strong></span>
+            <span id="hud-room-tag" class="room-tag"></span>
+            <span id="hud-ping" class="ping-tag"></span>
+          </div>
+        </div>
+
+        <div class="hud-top-center">
+          <div id="hud-timer" class="timer-pill">3:00</div>
+          <div id="hud-weapon" class="weapon-slot empty">
+            <span id="hud-weapon-icon">?</span>
+            <span id="hud-weapon-name">Pickup Box</span>
+            <span id="hud-weapon-ammo" class="ammo-badge" hidden>0</span>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="hud-actions">
+            <button id="btn-hud-scores" class="hud-icon-btn" type="button" title="Scoreboard (Tab)">🏆</button>
+            <button id="btn-hud-mute" class="hud-icon-btn" type="button" title="Mute (M)">🔊</button>
+            <button id="btn-hud-fs" class="hud-icon-btn" type="button" title="Fullscreen">⛶</button>
+            <button id="btn-hud-leave" class="hud-icon-btn btn-danger" type="button" title="Leave Room">✕</button>
+          </div>
+          <div id="kill-feed" class="kill-feed"></div>
+        </div>
+      </div>
+
+      <canvas id="minimap" width="144" height="110"></canvas>
+
+      <div id="countdown-banner" class="center-banner" hidden>3</div>
+      <div id="ko-banner" class="ko-banner" hidden></div>
+      <div id="respawn-banner" class="center-banner small" hidden>Respawning in 2.4s</div>
+
+      <!-- Scoreboard overlay (hold Tab or toggle button) -->
+      <div id="scoreboard" class="scoreboard" hidden>
+        <div class="scoreboard-title">LIVE STANDINGS</div>
+        <table class="score-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Racer</th>
+              <th>KOs</th>
+              <th>Deaths</th>
+              <th>DMG</th>
+            </tr>
+          </thead>
+          <tbody id="scoreboard-body"></tbody>
+        </table>
+      </div>
+
+      <!-- Touch controls for mobile landscape -->
+      <div id="touch-ui" class="touch-ui" hidden>
+        <div class="touch-left">
+          <button id="t-left" class="t-btn t-steer" type="button" aria-label="Steer Left">◀</button>
+          <button id="t-right" class="t-btn t-steer" type="button" aria-label="Steer Right">▶</button>
+        </div>
+        <div class="touch-right">
+          <button id="t-fire" class="t-btn t-fire" type="button" aria-label="Fire Weapon">
+            <span id="t-fire-icon">🔥</span>
+          </button>
+          <div class="touch-drive-col">
+            <button id="t-gas" class="t-btn t-gas" type="button" aria-label="Accelerate">GAS</button>
+            <div class="touch-sub-row">
+              <button id="t-drift" class="t-btn t-drift" type="button" aria-label="Drift">DRIFT</button>
+              <button id="t-rev" class="t-btn t-rev" type="button" aria-label="Reverse">REV</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MATCH END / PODIUM -->
+    <div id="screen-end" class="screen" hidden>
+      <div class="end-card">
+        <div class="mini-label">MATCH COMPLETE</div>
+        <h2 id="end-winner">WINNER!</h2>
+        <div id="podium" class="podium"></div>
+        <table class="score-table end-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Racer</th>
+              <th>KOs</th>
+              <th>Deaths</th>
+              <th>Streak</th>
+              <th>DMG</th>
+            </tr>
+          </thead>
+          <tbody id="end-table-body"></tbody>
+        </table>
+        <div class="end-actions">
+          <button id="btn-rematch" class="btn btn-primary" type="button">🔁 Play Again</button>
+          <button id="btn-back-lobby" class="btn btn-cyan" type="button">Back to Lobby</button>
+          <button id="btn-end-home" class="btn btn-ghost" type="button">Leave Room</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
