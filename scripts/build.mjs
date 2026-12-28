@@ -25,5 +25,8 @@ copyRecursive(path.join(rootDir, "index.html"), path.join(distDir, "index.html")
 copyRecursive(path.join(rootDir, "src"), path.join(distDir, "src"));
 copyRecursive(path.join(rootDir, "shared"), path.join(distDir, "shared"));
 copyRecursive(path.join(rootDir, "public", "vendor"), path.join(distDir, "vendor"));
+if (fs.existsSync(path.join(rootDir, "public", "models"))) {
+  copyRecursive(path.join(rootDir, "public", "models"), path.join(distDir, "models"));
+}
 
 console.log("Built Smash Kartz static bundle -> dist/");

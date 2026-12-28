@@ -32,6 +32,8 @@ const MIME_TYPES = new Map([
   [".webp", "image/webp"],
   [".ico", "image/x-icon"],
   [".woff2", "font/woff2"],
+  [".glb", "model/gltf-binary"],
+  [".gltf", "model/gltf+json"],
 ]);
 
 // ─── Minimal zero-dependency RFC 6455 WebSocket helper ────────────
