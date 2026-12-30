@@ -5,7 +5,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { getArena } from "../shared/arenas.js";
+import { getArena, getCyclicHazardState } from "../shared/arenas.js";
 
 // ─── Procedural PBR Textures (Paint Flakes, Carbon Twill, Tire Rubber) ──
 
@@ -899,44 +899,52 @@ export class ArenaRenderer {
       this.arenaGroup.remove(this.arenaGroup.children[0]);
     }
     this.boxMeshes = [];
+    this.hazardVisuals = [];
     this.ambientMotes = [];
 
     this.scene.background = new THREE.Color(th.fog);
-    this.scene.fog = new THREE.Fog(th.fog, 78, 205);
-    this.scene.environmentIntensity = th.isNight ? 0.52 : 0.4;
-    this.ambientLight.intensity = th.isNight ? 0.2 : 0.25;
-    this.hemiLight.intensity = th.isNight ? 0.24 : 0.3;
-    this.sunLight.intensity = th.isNight ? 0.68 : 1.15;
+    this.scene.fog = new THREE.Fog(th.fog, 82, 225);
+    this.scene.environmentIntensity = th.envIntensity ?? 0.4;
+    this.ambientLight.intensity = th.ambient ?? 0.25;
+    this.hemiLight.intensity = th.hemi ?? 0.3;
+    this.sunLight.intensity = th.sun ?? 1.15;
     this.sunLight.color.set(th.sunColor);
 
     if (this.bloomPass) {
-      this.bloomPass.strength = th.isNight ? 0.38 : 0.22;
-      this.bloomPass.threshold = th.isNight ? 1.08 : 1.24;
+      this.bloomPass.strength = th.bloomStrength ?? 0.24;
+      this.bloomPass.threshold = th.bloomThreshold ?? 1.22;
     }
 
-    // Ground plane (receives crisp shadow maps!)
+    // Ground plane (lava sea / royal sky floor / snowfield / grass meadow)
+    const groundMat = th.isVolcanic
+      ? new THREE.MeshBasicMaterial({
+          map: makeCheckerTexture(th.ground, th.groundAlt, 10, false),
+          color: new THREE.Color(1.18, 0.72, 0.55),
+          toneMapped: false,
+        })
+      : new THREE.MeshStandardMaterial({
+          map: makeCheckerTexture(th.ground, th.groundAlt, 12, Boolean(th.isCarnival)),
+          roughness: th.isIce ? 0.55 : 0.94,
+          metalness: th.isIce ? 0.1 : 0.0,
+          envMapIntensity: th.isIce ? 0.55 : 0.25,
+        });
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(arena.halfW * 2 + 130, arena.halfH * 2 + 130),
-      new THREE.MeshStandardMaterial({
-        map: makeCheckerTexture(th.ground, th.groundAlt, 12, Boolean(th.isNight)),
-        roughness: 0.95,
-        metalness: 0.0,
-        envMapIntensity: 0.25,
-      }),
+      new THREE.PlaneGeometry(arena.halfW * 2 + 150, arena.halfH * 2 + 150),
+      groundMat,
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.05;
-    ground.receiveShadow = true;
+    ground.position.y = -0.15;
+    if (!th.isVolcanic) ground.receiveShadow = true;
     this.arenaGroup.add(ground);
 
     // Track deck
     const deck = new THREE.Mesh(
       new THREE.PlaneGeometry(arena.halfW * 2, arena.halfH * 2),
       new THREE.MeshStandardMaterial({
-        map: makeCheckerTexture(th.track, th.isNight ? "#1b1636" : "#434b57", 8, Boolean(th.isNight)),
-        roughness: 0.88,
-        metalness: th.isNight ? 0.22 : 0.02,
-        envMapIntensity: th.isNight ? 0.65 : 0.22,
+        map: makeCheckerTexture(th.track, th.trackAlt || "#434b57", 8, Boolean(th.isCarnival)),
+        roughness: th.isIce ? 0.38 : th.isVolcanic ? 0.85 : 0.88,
+        metalness: th.isCarnival ? 0.18 : th.isIce ? 0.12 : 0.04,
+        envMapIntensity: th.isIce ? 0.5 : 0.28,
       }),
     );
     deck.rotation.x = -Math.PI / 2;
@@ -952,7 +960,7 @@ export class ArenaRenderer {
         const pz = z1 + (z2 - z1) * t;
         const segW = Math.hypot(x2 - x1, z2 - z1) / count;
         const isX = Math.abs(x2 - x1) > Math.abs(z2 - z1);
-        segs.push({ px, pz, sx: isX ? segW : 2.0, sz: isX ? 2.0 : segW, odd: i % 2 === 1 });
+        segs.push({ px, pz, sx: isX ? segW : 2.2, sz: isX ? 2.2 : segW, odd: i % 2 === 1 });
       }
     };
     pushEdge(-arena.halfW, -arena.halfH - 1, arena.halfW, -arena.halfH - 1, 18);
@@ -960,22 +968,18 @@ export class ArenaRenderer {
     pushEdge(-arena.halfW - 1, -arena.halfH, -arena.halfW - 1, arena.halfH, 14);
     pushEdge(arena.halfW + 1, -arena.halfH, arena.halfW + 1, arena.halfH, 14);
 
-    const wallGeo = new THREE.BoxGeometry(1, 2.5, 1);
+    const wallGeo = new THREE.BoxGeometry(1, th.isVolcanic ? 3.1 : 2.6, 1);
     const matA = new THREE.MeshStandardMaterial({
-      color: th.isNight ? 0x1a1536 : th.wall,
-      emissive: th.isNight ? th.wall : 0x000000,
-      emissiveIntensity: th.isNight ? 0.28 : 0,
-      roughness: th.isNight ? 0.45 : 0.68,
-      metalness: th.isNight ? 0.35 : 0,
-      envMapIntensity: th.isNight ? 0.5 : 0.3,
+      color: th.wall,
+      roughness: th.isIce ? 0.28 : 0.68,
+      metalness: th.isCarnival ? 0.35 : th.isIce ? 0.15 : 0.05,
+      envMapIntensity: th.isIce ? 0.65 : 0.3,
     });
     const matB = new THREE.MeshStandardMaterial({
-      color: th.isNight ? 0x121d38 : 0xdde3ec,
-      emissive: th.isNight ? th.wallAlt : 0x000000,
-      emissiveIntensity: th.isNight ? 0.24 : 0,
-      roughness: th.isNight ? 0.45 : 0.72,
-      metalness: th.isNight ? 0.35 : 0,
-      envMapIntensity: th.isNight ? 0.5 : 0.25,
+      color: th.isVolcanic ? 0x2e2324 : th.wallAlt,
+      roughness: th.isIce ? 0.25 : 0.72,
+      metalness: th.isCarnival ? 0.35 : th.isIce ? 0.1 : 0.05,
+      envMapIntensity: th.isIce ? 0.65 : 0.25,
     });
 
     const evenSegs = segs.filter((s) => !s.odd);
@@ -985,15 +989,16 @@ export class ArenaRenderer {
     instA.castShadow = instB.castShadow = true;
     instA.receiveShadow = instB.receiveShadow = true;
     const dummy = new THREE.Object3D();
+    const wallY = th.isVolcanic ? 1.55 : 1.3;
     evenSegs.forEach((s, idx) => {
-      dummy.position.set(s.px, 1.25, s.pz);
+      dummy.position.set(s.px, wallY, s.pz);
       dummy.scale.set(s.sx, 1, s.sz);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       instA.setMatrixAt(idx, dummy.matrix);
     });
     oddSegs.forEach((s, idx) => {
-      dummy.position.set(s.px, 1.25, s.pz);
+      dummy.position.set(s.px, wallY, s.pz);
       dummy.scale.set(s.sx, 1, s.sz);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
@@ -1003,28 +1008,29 @@ export class ArenaRenderer {
     instB.instanceMatrix.needsUpdate = true;
     this.arenaGroup.add(instA, instB);
 
-    // Crisp instanced glowing neon edge strips along top of perimeter walls at night
-    if (th.isNight) {
+    // Glowing HDR rim caps on lava & carnival walls
+    if (th.isVolcanic || th.isCarnival) {
       const stripGeo = new THREE.BoxGeometry(1, 0.22, 1);
       const stripMatA = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(th.wall).multiplyScalar(1.65),
+        color: new THREE.Color(th.isVolcanic ? "#ff6d1f" : "#facc15").multiplyScalar(1.38),
         toneMapped: false,
       });
       const stripMatB = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(th.wallAlt).multiplyScalar(1.55),
+        color: new THREE.Color(th.isVolcanic ? "#ff2e00" : "#ff2e93").multiplyScalar(1.35),
         toneMapped: false,
       });
       const stripA = new THREE.InstancedMesh(stripGeo, stripMatA, evenSegs.length);
       const stripB = new THREE.InstancedMesh(stripGeo, stripMatB, oddSegs.length);
+      const capY = th.isVolcanic ? 3.2 : 2.7;
       evenSegs.forEach((s, idx) => {
-        dummy.position.set(s.px, 2.58, s.pz);
+        dummy.position.set(s.px, capY, s.pz);
         dummy.scale.set(s.sx, 1, s.sz);
         dummy.rotation.set(0, 0, 0);
         dummy.updateMatrix();
         stripA.setMatrixAt(idx, dummy.matrix);
       });
       oddSegs.forEach((s, idx) => {
-        dummy.position.set(s.px, 2.58, s.pz);
+        dummy.position.set(s.px, capY, s.pz);
         dummy.scale.set(s.sx, 1, s.sz);
         dummy.rotation.set(0, 0, 0);
         dummy.updateMatrix();
@@ -1035,37 +1041,90 @@ export class ArenaRenderer {
       this.arenaGroup.add(stripA, stripB);
     }
 
-    // Arena obstacles (cast & receive real shadows)
+    // Arena obstacles (distinct architectural shapes per location!)
     for (const obs of arena.obstacles) {
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(obs.hw * 2, obs.h, obs.hh * 2),
-        new THREE.MeshStandardMaterial({
-          color: obs.kind === "tower" ? th.pillar : th.wall,
-          emissive: th.isNight ? th.pillar : 0x000000,
-          emissiveIntensity: th.isNight ? 0.45 : 0,
-          roughness: 0.48,
-        }),
-      );
-      m.position.set(obs.cx, obs.h / 2, obs.cz);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      this.arenaGroup.add(m);
+      if (obs.kind === "volcano") {
+        const cone = new THREE.Mesh(
+          new THREE.CylinderGeometry(obs.hw * 0.72, obs.hw * 1.18, obs.h, 8),
+          new THREE.MeshStandardMaterial({ color: 0x3b2c2a, roughness: 0.92 }),
+        );
+        cone.position.set(obs.cx, obs.h / 2, obs.cz);
+        cone.castShadow = cone.receiveShadow = true;
+        this.arenaGroup.add(cone);
+        const magmaCap = new THREE.Mesh(
+          new THREE.CylinderGeometry(obs.hw * 0.52, obs.hw * 0.65, 0.45, 8),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.62, 0.08), toneMapped: false }),
+        );
+        magmaCap.position.set(obs.cx, obs.h + 0.08, obs.cz);
+        this.arenaGroup.add(magmaCap);
+      } else if (obs.kind === "crystal") {
+        const pillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(obs.hw * 0.78, obs.hw * 0.96, obs.h, 6),
+          new THREE.MeshPhysicalMaterial({
+            color: 0x7dd3fc,
+            roughness: 0.14,
+            metalness: 0.1,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.08,
+            transparent: true,
+            opacity: 0.88,
+          }),
+        );
+        pillar.position.set(obs.cx, obs.h / 2, obs.cz);
+        pillar.castShadow = pillar.receiveShadow = true;
+        this.arenaGroup.add(pillar);
+        const spire = new THREE.Mesh(
+          new THREE.ConeGeometry(obs.hw * 0.78, 2.2, 6),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 1.35, 1.55), toneMapped: false }),
+        );
+        spire.position.set(obs.cx, obs.h + 1.1, obs.cz);
+        this.arenaGroup.add(spire);
+      } else if (obs.kind === "hub") {
+        const hub = new THREE.Mesh(
+          new THREE.CylinderGeometry(obs.hw * 0.95, obs.hw * 1.05, obs.h, 16),
+          new THREE.MeshStandardMaterial({ color: 0x1e1b4b, metalness: 0.55, roughness: 0.35 }),
+        );
+        hub.position.set(obs.cx, obs.h / 2, obs.cz);
+        hub.castShadow = hub.receiveShadow = true;
+        this.arenaGroup.add(hub);
+        const dome = new THREE.Mesh(
+          new THREE.SphereGeometry(obs.hw * 0.72, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(1.45, 1.15, 0.2), toneMapped: false }),
+        );
+        dome.position.set(obs.cx, obs.h, obs.cz);
+        this.arenaGroup.add(dome);
+      } else {
+        const m = new THREE.Mesh(
+          new THREE.BoxGeometry(obs.hw * 2, obs.h, obs.hh * 2),
+          new THREE.MeshStandardMaterial({
+            color: obs.kind === "tower" ? th.pillar : th.wall,
+            roughness: th.isIce ? 0.3 : 0.56,
+            metalness: th.isCarnival ? 0.25 : 0.05,
+          }),
+        );
+        m.position.set(obs.cx, obs.h / 2, obs.cz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        this.arenaGroup.add(m);
 
-      const cap = new THREE.Mesh(
-        new THREE.BoxGeometry(obs.hw * 2 + 0.36, 0.42, obs.hh * 2 + 0.36),
-        new THREE.MeshStandardMaterial({
-          color: th.pillarTop,
-          emissive: th.isNight ? th.pillarTop : 0x000000,
-          emissiveIntensity: th.isNight ? 1.55 : 0,
-          roughness: 0.32,
-          toneMapped: !th.isNight,
-        }),
-      );
-      cap.position.set(obs.cx, obs.h + 0.2, obs.cz);
-      cap.castShadow = true;
-      cap.receiveShadow = true;
-      this.arenaGroup.add(cap);
+        const cap = new THREE.Mesh(
+          new THREE.BoxGeometry(obs.hw * 2 + 0.36, 0.42, obs.hh * 2 + 0.36),
+          new THREE.MeshStandardMaterial({
+            color: th.pillarTop,
+            emissive: th.isVolcanic ? th.pillarTop : 0x000000,
+            emissiveIntensity: th.isVolcanic ? 0.55 : 0,
+            roughness: th.isIce ? 0.2 : 0.38,
+          }),
+        );
+        cap.position.set(obs.cx, obs.h + 0.2, obs.cz);
+        cap.castShadow = true;
+        cap.receiveShadow = true;
+        this.arenaGroup.add(cap);
+      }
     }
+
+    // Build interactive 3D traps & animated hazards
+    this.buildArenaHazards(arena);
 
     // HDR Glowing Boost pads
     for (const pad of arena.boostPads) {
@@ -1073,13 +1132,13 @@ export class ArenaRenderer {
         new THREE.PlaneGeometry(5.6, 3.8),
         new THREE.MeshBasicMaterial({
           map: this.boostTex,
-          color: th.isNight ? new THREE.Color(1.45, 1.45, 1.45) : new THREE.Color(1.15, 1.15, 1.15),
+          color: th.isVolcanic || th.isCarnival ? new THREE.Color(1.38, 1.38, 1.38) : new THREE.Color(1.15, 1.15, 1.15),
           toneMapped: false,
         }),
       );
       m.rotation.x = -Math.PI / 2;
       m.rotation.z = -pad.angle;
-      m.position.set(pad.x, 0.06, pad.z);
+      m.position.set(pad.x, 0.07, pad.z);
       this.arenaGroup.add(m);
     }
 
@@ -1090,9 +1149,8 @@ export class ArenaRenderer {
         new THREE.MeshStandardMaterial({
           color: 0x00d9f5,
           emissive: 0x00c8e6,
-          emissiveIntensity: th.isNight ? 1.55 : 0.72,
+          emissiveIntensity: th.isVolcanic || th.isCarnival ? 1.2 : 0.72,
           roughness: 0.25,
-          toneMapped: !th.isNight,
         }),
       );
       ring.position.set(pad.x, 0.18, pad.z);
@@ -1117,8 +1175,227 @@ export class ArenaRenderer {
       this.boxMeshes.push(mesh);
     }
 
-    // ─── INSTANCED Decorative Scenery Props (trees / spires / neon towers) ───
+    // ─── INSTANCED Location-Specific Scenery Props ───
+    this.buildArenaScenery(arenaId, arena, dummy);
+  }
+
+  buildArenaHazards(arena) {
+    for (const hz of arena.hazards || []) {
+      if (hz.type === "lava") {
+        // Glowing bubbling lava pit + rocky rim
+        const rim = new THREE.Mesh(
+          new THREE.TorusGeometry(hz.r, 0.55, 8, 28),
+          new THREE.MeshStandardMaterial({ color: 0x2c2020, roughness: 0.92 }),
+        );
+        rim.rotation.x = Math.PI / 2;
+        rim.position.set(hz.x, 0.16, hz.z);
+        this.arenaGroup.add(rim);
+        const pool = new THREE.Mesh(
+          new THREE.CircleGeometry(hz.r, 28),
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(2.0, 0.58, 0.06),
+            toneMapped: false,
+          }),
+        );
+        pool.rotation.x = -Math.PI / 2;
+        pool.position.set(hz.x, 0.09, hz.z);
+        this.arenaGroup.add(pool);
+        this.hazardVisuals.push({ hz, mesh: pool });
+      } else if (hz.type === "geyser") {
+        // Volcanic vent grate + warning ring + erupting HDR fire column
+        const base = new THREE.Mesh(
+          new THREE.CylinderGeometry(hz.r * 0.92, hz.r * 1.05, 0.26, 20),
+          new THREE.MeshStandardMaterial({ color: 0x231a1a, roughness: 0.85 }),
+        );
+        base.position.set(hz.x, 0.13, hz.z);
+        this.arenaGroup.add(base);
+        const warnRing = new THREE.Mesh(
+          new THREE.RingGeometry(hz.r * 0.55, hz.r * 0.95, 24),
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(2.1, 0.72, 0.08),
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.35,
+            toneMapped: false,
+          }),
+        );
+        warnRing.rotation.x = -Math.PI / 2;
+        warnRing.position.set(hz.x, 0.3, hz.z);
+        this.arenaGroup.add(warnRing);
+        const plume = new THREE.Mesh(
+          new THREE.CylinderGeometry(hz.r * 0.5, hz.r * 0.88, 12, 16),
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(2.4, 0.88, 0.18),
+            transparent: true,
+            opacity: 0.88,
+            toneMapped: false,
+          }),
+        );
+        plume.position.set(hz.x, 6, hz.z);
+        plume.visible = false;
+        this.arenaGroup.add(plume);
+        this.hazardVisuals.push({ hz, warnRing, plume });
+      } else if (hz.type === "icePatch") {
+        // Gleaming mirror-ice skating zone
+        const sheet = new THREE.Mesh(
+          new THREE.CircleGeometry(hz.r, 32),
+          new THREE.MeshPhysicalMaterial({
+            color: 0xbbeeff,
+            metalness: 0.12,
+            roughness: 0.05,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.03,
+            transparent: true,
+            opacity: 0.84,
+            envMapIntensity: 0.85,
+          }),
+        );
+        sheet.rotation.x = -Math.PI / 2;
+        sheet.position.set(hz.x, 0.05, hz.z);
+        sheet.receiveShadow = true;
+        this.arenaGroup.add(sheet);
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(hz.r - 0.35, hz.r, 32),
+          new THREE.MeshBasicMaterial({ color: 0xe0f2fe, side: THREE.DoubleSide }),
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(hz.x, 0.06, hz.z);
+        this.arenaGroup.add(ring);
+      } else if (hz.type === "spikes") {
+        // Crystal floor grate + 7 pop-up frost spikes!
+        const plate = new THREE.Mesh(
+          new THREE.CylinderGeometry(hz.r, hz.r, 0.16, 18),
+          new THREE.MeshStandardMaterial({ color: 0x0c4a6e, roughness: 0.45, metalness: 0.3 }),
+        );
+        plate.position.set(hz.x, 0.08, hz.z);
+        plate.receiveShadow = true;
+        this.arenaGroup.add(plate);
+        const warnRing = new THREE.Mesh(
+          new THREE.RingGeometry(hz.r * 0.72, hz.r * 0.98, 22),
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(0.3, 1.5, 2.0),
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.35,
+            toneMapped: false,
+          }),
+        );
+        warnRing.rotation.x = -Math.PI / 2;
+        warnRing.position.set(hz.x, 0.19, hz.z);
+        this.arenaGroup.add(warnRing);
+
+        const spikesGroup = new THREE.Group();
+        spikesGroup.position.set(hz.x, -1.6, hz.z);
+        const spikeMat = new THREE.MeshPhysicalMaterial({
+          color: 0x7dd3fc,
+          emissive: 0x0ea5e9,
+          emissiveIntensity: 0.5,
+          roughness: 0.12,
+          clearcoat: 1.0,
+        });
+        const centerSpike = new THREE.Mesh(new THREE.ConeGeometry(0.75, 3.0, 6), spikeMat);
+        centerSpike.position.y = 1.5;
+        centerSpike.castShadow = true;
+        spikesGroup.add(centerSpike);
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.58, 2.4, 6), spikeMat);
+          sp.position.set(Math.cos(a) * hz.r * 0.56, 1.2, Math.sin(a) * hz.r * 0.56);
+          sp.castShadow = true;
+          spikesGroup.add(sp);
+        }
+        this.arenaGroup.add(spikesGroup);
+        this.hazardVisuals.push({ hz, warnRing, spikesGroup });
+      } else if (hz.type === "turntable") {
+        // Painted spinning carnival wheel deck!
+        const wheelGroup = new THREE.Group();
+        wheelGroup.position.set(hz.cx, 0.04, hz.cz);
+        const segments = 12;
+        for (let i = 0; i < segments; i++) {
+          const segGeo = new THREE.CircleGeometry(hz.r, 4, (i / segments) * Math.PI * 2, (Math.PI * 2) / segments);
+          const segMat = new THREE.MeshStandardMaterial({
+            color: i % 2 === 0 ? 0xfacc15 : 0xec4899,
+            roughness: 0.62,
+            metalness: 0.18,
+          });
+          const slice = new THREE.Mesh(segGeo, segMat);
+          slice.rotation.x = -Math.PI / 2;
+          slice.receiveShadow = true;
+          wheelGroup.add(slice);
+        }
+        const rim = new THREE.Mesh(
+          new THREE.RingGeometry(hz.r - 0.6, hz.r + 0.25, 36),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 1.3, 0.3), side: THREE.DoubleSide, toneMapped: false }),
+        );
+        rim.rotation.x = -Math.PI / 2;
+        rim.position.y = 0.03;
+        wheelGroup.add(rim);
+        this.arenaGroup.add(wheelGroup);
+        this.hazardVisuals.push({ hz, wheelGroup });
+      } else if (hz.type === "spinner") {
+        // Sweeping candy-striped hazard spinner bars!
+        const spinGroup = new THREE.Group();
+        spinGroup.position.set(hz.cx, 0, hz.cz);
+        const arms = hz.arms || 2;
+        const barLen = (hz.len || 18) - (hz.inner || 3.2);
+        const midR = (hz.inner || 3.2) + barLen / 2;
+        for (let k = 0; k < arms; k++) {
+          const armPivot = new THREE.Group();
+          armPivot.rotation.y = -(k / arms) * Math.PI * 2;
+          const bar = new THREE.Mesh(
+            new THREE.BoxGeometry(barLen, 1.15, (hz.width || 1.0) * 1.65),
+            new THREE.MeshStandardMaterial({ color: k % 2 ? 0xff2e93 : 0xfacc15, roughness: 0.3, metalness: 0.35 }),
+          );
+          bar.position.set(midR, 1.15, 0);
+          bar.castShadow = true;
+          armPivot.add(bar);
+          const tip = new THREE.Mesh(
+            new THREE.CylinderGeometry(hz.width * 1.15, hz.width * 1.15, 1.45, 12),
+            new THREE.MeshBasicMaterial({ color: new THREE.Color(2.0, 0.3, 0.7), toneMapped: false }),
+          );
+          tip.position.set(hz.len, 1.15, 0);
+          armPivot.add(tip);
+          spinGroup.add(armPivot);
+        }
+        this.arenaGroup.add(spinGroup);
+        this.hazardVisuals.push({ hz, spinGroup });
+      } else if (hz.type === "bumper") {
+        // Glowing spring pinball bumper / magma rock / ice prism!
+        const isLava = this.arenaId === "lava";
+        const isIce = this.arenaId === "ice";
+        const g = new THREE.Group();
+        g.position.set(hz.x, 0, hz.z);
+        const base = new THREE.Mesh(
+          new THREE.CylinderGeometry(hz.r * 0.92, hz.r, 1.8, isIce ? 6 : 18),
+          new THREE.MeshStandardMaterial({
+            color: isLava ? 0x3b2828 : isIce ? 0x38bdf8 : 0xff2e93,
+            roughness: isIce ? 0.16 : 0.42,
+            metalness: isLava ? 0.1 : 0.3,
+          }),
+        );
+        base.position.y = 0.9;
+        base.castShadow = base.receiveShadow = true;
+        g.add(base);
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(hz.r * 0.96, 0.28, 8, isIce ? 6 : 20),
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(isLava ? "#ff6d1f" : isIce ? "#7dd3fc" : "#ffe600").multiplyScalar(1.45),
+            toneMapped: false,
+          }),
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 1.6;
+        g.add(ring);
+        this.arenaGroup.add(g);
+        this.hazardVisuals.push({ hz, mesh: g });
+      }
+    }
+  }
+
+  buildArenaScenery(arenaId, arena, dummy) {
     const PROP_COUNT = 28;
+    const col = new THREE.Color();
+
     if (arenaId === "park") {
       const trunks = new THREE.InstancedMesh(
         new THREE.CylinderGeometry(0.6, 0.9, 3.4, 7),
@@ -1131,7 +1408,6 @@ export class ArenaRenderer {
         PROP_COUNT,
       );
       trunks.castShadow = crowns.castShadow = true;
-      const col = new THREE.Color();
       for (let i = 0; i < PROP_COUNT; i++) {
         const ang = (i / PROP_COUNT) * Math.PI * 2;
         const rx = Math.cos(ang) * (arena.halfW + 16 + (i % 3) * 10);
@@ -1139,6 +1415,7 @@ export class ArenaRenderer {
         const sc = 0.85 + (i % 4) * 0.16;
         dummy.position.set(rx, 1.7 * sc, rz);
         dummy.scale.setScalar(sc);
+        dummy.rotation.set(0, 0, 0);
         dummy.updateMatrix();
         trunks.setMatrixAt(i, dummy.matrix);
         dummy.position.set(rx, 5.7 * sc, rz);
@@ -1151,61 +1428,121 @@ export class ArenaRenderer {
       crowns.instanceMatrix.needsUpdate = true;
       if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
       this.arenaGroup.add(trunks, crowns);
-    } else if (arenaId === "canyon") {
-      const spires = new THREE.InstancedMesh(
-        new THREE.CylinderGeometry(2.2, 4.6, 1, 7),
-        new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.88 }),
+    } else if (arenaId === "lava") {
+      // Towering truncated volcanic mountains with recessed glowing lava crater rims!
+      const peaks = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(2.6, 11.2, 1, 7),
+        new THREE.MeshStandardMaterial({ color: 0x2b1c1b, roughness: 0.94 }),
         PROP_COUNT,
       );
-      spires.castShadow = true;
-      const col = new THREE.Color();
+      const lavaTips = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(2.1, 2.5, 0.9, 7),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 0.45, 0.05), toneMapped: false }),
+        PROP_COUNT,
+      );
+      peaks.castShadow = true;
       for (let i = 0; i < PROP_COUNT; i++) {
         const ang = (i / PROP_COUNT) * Math.PI * 2;
-        const rx = Math.cos(ang) * (arena.halfW + 16 + (i % 3) * 10);
-        const rz = Math.sin(ang) * (arena.halfH + 14 + (i % 2) * 10);
-        const h = 7 + (i % 5) * 4;
+        const rx = Math.cos(ang) * (arena.halfW + 19 + (i % 3) * 12);
+        const rz = Math.sin(ang) * (arena.halfH + 17 + (i % 2) * 11);
+        const h = 16 + (i % 5) * 7;
+        const sx = 0.85 + (i % 3) * 0.25;
+        const sz = 0.85 + (i % 2) * 0.2;
         dummy.position.set(rx, h / 2, rz);
-        dummy.scale.set(1, h, 1);
+        dummy.scale.set(sx, h, sz);
+        dummy.rotation.set(0, i * 0.7, 0);
         dummy.updateMatrix();
-        spires.setMatrixAt(i, dummy.matrix);
-        col.setHex(i % 2 ? 0xb45309 : 0xd97706);
-        spires.setColorAt(i, col);
+        peaks.setMatrixAt(i, dummy.matrix);
+        col.setHex(i % 2 ? 0x231716 : 0x3b2420);
+        peaks.setColorAt(i, col);
+
+        dummy.position.set(rx, h - 0.1, rz);
+        dummy.scale.set(sx, 1, sz);
+        dummy.rotation.set(0, i * 0.7, 0);
+        dummy.updateMatrix();
+        lavaTips.setMatrixAt(i, dummy.matrix);
       }
-      spires.instanceMatrix.needsUpdate = true;
-      if (spires.instanceColor) spires.instanceColor.needsUpdate = true;
-      this.arenaGroup.add(spires);
-    } else {
-      const towers = new THREE.InstancedMesh(
-        new THREE.BoxGeometry(4.8, 1, 4.8),
-        new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.4, metalness: 0.5 }),
+      peaks.instanceMatrix.needsUpdate = true;
+      lavaTips.instanceMatrix.needsUpdate = true;
+      if (peaks.instanceColor) peaks.instanceColor.needsUpdate = true;
+      this.arenaGroup.add(peaks, lavaTips);
+    } else if (arenaId === "wheel") {
+      // Carnival light pylons + floating glowing sky orbs!
+      const poles = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(0.65, 1.0, 1, 8),
+        new THREE.MeshStandardMaterial({ color: 0x312e81, metalness: 0.55, roughness: 0.35 }),
         PROP_COUNT,
       );
-      const caps = new THREE.InstancedMesh(
-        new THREE.BoxGeometry(5.1, 0.5, 5.1),
+      const bulbs = new THREE.InstancedMesh(
+        new THREE.SphereGeometry(2.8, 12, 10),
         new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
         PROP_COUNT,
       );
-      const col = new THREE.Color();
       for (let i = 0; i < PROP_COUNT; i++) {
         const ang = (i / PROP_COUNT) * Math.PI * 2;
-        const rx = Math.cos(ang) * (arena.halfW + 17 + (i % 3) * 11);
-        const rz = Math.sin(ang) * (arena.halfH + 15 + (i % 2) * 9);
-        const h = 10 + (i % 5) * 6;
+        const rx = Math.cos(ang) * (arena.halfW + 14 + (i % 3) * 9);
+        const rz = Math.sin(ang) * (arena.halfH + 14 + (i % 2) * 9);
+        const h = 11 + (i % 4) * 5;
         dummy.position.set(rx, h / 2, rz);
         dummy.scale.set(1, h, 1);
+        dummy.rotation.set(0, 0, 0);
         dummy.updateMatrix();
-        towers.setMatrixAt(i, dummy.matrix);
-        dummy.position.set(rx, h + 0.3, rz);
-        dummy.scale.set(1, 1, 1);
+        poles.setMatrixAt(i, dummy.matrix);
+        dummy.position.set(rx, h + 1.8, rz);
+        dummy.scale.setScalar(0.85 + (i % 3) * 0.25);
         dummy.updateMatrix();
-        caps.setMatrixAt(i, dummy.matrix);
-        col.setHex(i % 2 ? 0xff2e93 : 0x00f0ff).multiplyScalar(1.8);
-        caps.setColorAt(i, col);
+        bulbs.setMatrixAt(i, dummy.matrix);
+        col.setHex(i % 3 === 0 ? 0xfacc15 : i % 3 === 1 ? 0xff2e93 : 0x38bdf8).multiplyScalar(1.35);
+        bulbs.setColorAt(i, col);
       }
-      towers.instanceMatrix.needsUpdate = true;
-      caps.instanceMatrix.needsUpdate = true;
-      if (caps.instanceColor) caps.instanceColor.needsUpdate = true;
-      this.arenaGroup.add(towers, caps);
+      poles.instanceMatrix.needsUpdate = true;
+      bulbs.instanceMatrix.needsUpdate = true;
+      if (bulbs.instanceColor) bulbs.instanceColor.needsUpdate = true;
+      this.arenaGroup.add(poles, bulbs);
+    } else {
+      // Frozen Palace towering translucent crystal spires & castle turrets!
+      const spires = new THREE.InstancedMesh(
+        new THREE.ConeGeometry(4.2, 1, 6),
+        new THREE.MeshPhysicalMaterial({
+          color: 0x7dd3fc,
+          roughness: 0.14,
+          clearcoat: 1.0,
+          transparent: true,
+          opacity: 0.88,
+        }),
+        PROP_COUNT,
+      );
+      const auroraCaps = new THREE.InstancedMesh(
+        new THREE.OctahedronGeometry(1.8, 0),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+        PROP_COUNT,
+      );
+      spires.castShadow = true;
+      for (let i = 0; i < PROP_COUNT; i++) {
+        const ang = (i / PROP_COUNT) * Math.PI * 2;
+        const rx = Math.cos(ang) * (arena.halfW + 14 + (i % 3) * 10);
+        const rz = Math.sin(ang) * (arena.halfH + 14 + (i % 2) * 9);
+        const h = 14 + (i % 5) * 6;
+        dummy.position.set(rx, h / 2, rz);
+        dummy.scale.set(0.9 + (i % 2) * 0.35, h, 0.9 + (i % 2) * 0.35);
+        dummy.rotation.set(0, i * 0.5, 0);
+        dummy.updateMatrix();
+        spires.setMatrixAt(i, dummy.matrix);
+        col.setHex(i % 2 ? 0xbae6fd : 0x38bdf8);
+        spires.setColorAt(i, col);
+
+        dummy.position.set(rx, h + 1.8, rz);
+        dummy.scale.setScalar(i % 3 === 0 ? 1.0 : 0.01);
+        dummy.updateMatrix();
+        auroraCaps.setMatrixAt(i, dummy.matrix);
+        col.setHex(i % 2 ? 0x67e8f9 : 0xa78bfa).multiplyScalar(1.3);
+        auroraCaps.setColorAt(i, col);
+      }
+      spires.instanceMatrix.needsUpdate = true;
+      auroraCaps.instanceMatrix.needsUpdate = true;
+      if (spires.instanceColor) spires.instanceColor.needsUpdate = true;
+      if (auroraCaps.instanceColor) auroraCaps.instanceColor.needsUpdate = true;
+      this.arenaGroup.add(spires, auroraCaps);
     }
   }
 
@@ -1217,7 +1554,7 @@ export class ArenaRenderer {
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.84, 1.08, 36),
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(color).multiplyScalar(this.arenaId === "neon" ? 1.65 : 1.15),
+        color: new THREE.Color(color).multiplyScalar(this.arenaId === "lava" || this.arenaId === "wheel" ? 1.5 : 1.15),
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 0.72,
@@ -1299,21 +1636,96 @@ export class ArenaRenderer {
     // Ambient living arena motes (subtle drifting sparkles)
     if (Math.random() < 0.35) {
       const ar = getArena(snapshot.arenaId);
-      const col = snapshot.arenaId === "neon" ? (Math.random() > 0.5 ? "#00f0ff" : "#ff2e93")
-        : snapshot.arenaId === "canyon" ? "#ffd166" : "#fff9c4";
+      const col = snapshot.arenaId === "lava" ? (Math.random() > 0.35 ? "#ff6d1f" : "#ffe066")
+        : snapshot.arenaId === "wheel" ? (Math.random() > 0.5 ? "#facc15" : "#ff2e93")
+        : snapshot.arenaId === "ice" ? "#e0f2fe"
+        : "#fff9c4";
       this.particleSys.emit({
         x: (Math.random() - 0.5) * ar.halfW * 2,
-        y: 1.5 + Math.random() * 8,
+        y: snapshot.arenaId === "lava" ? 0.8 + Math.random() * 6 : 1.5 + Math.random() * 8,
         z: (Math.random() - 0.5) * ar.halfH * 2,
         vx: (Math.random() - 0.5) * 2.4,
-        vy: 0.4 + Math.random() * 1.2,
+        vy: snapshot.arenaId === "lava" ? 1.8 + Math.random() * 2.2 : 0.4 + Math.random() * 1.2,
         vz: (Math.random() - 0.5) * 2.4,
         color: col,
-        size: 0.38,
+        size: snapshot.arenaId === "ice" ? 0.42 : 0.38,
         life: 1.8 + Math.random() * 1.4,
-        gravity: -0.4,
-        hdr: snapshot.arenaId === "neon" ? 1.65 : 1.15,
+        gravity: snapshot.arenaId === "ice" ? 1.2 : -0.4,
+        hdr: snapshot.arenaId === "lava" || snapshot.arenaId === "wheel" ? 1.55 : 1.15,
       });
+    }
+
+    // Animate deterministic arena traps & hazards synced to match elapsed time
+    const simElapsed = snapshot.el !== undefined ? snapshot.el : nowSec;
+    for (const v of this.hazardVisuals) {
+      const hz = v.hz;
+      if (hz.type === "turntable") {
+        v.wheelGroup.rotation.y = -simElapsed * hz.speed;
+      } else if (hz.type === "spinner") {
+        v.spinGroup.rotation.y = -simElapsed * hz.speed;
+      } else if (hz.type === "lava") {
+        const pulse = 0.9 + Math.sin(nowSec * 3.5 + hz.x) * 0.14;
+        v.mesh.material.color.setRGB(2.0 * pulse, 0.56 * pulse, 0.06 * pulse);
+        if (Math.random() < 0.08) {
+          this.particleSys.emit({
+            x: hz.x + (Math.random() - 0.5) * hz.r * 1.3,
+            y: 0.3,
+            z: hz.z + (Math.random() - 0.5) * hz.r * 1.3,
+            vx: (Math.random() - 0.5) * 1.5,
+            vy: 3.5 + Math.random() * 3.5,
+            vz: (Math.random() - 0.5) * 1.5,
+            color: Math.random() > 0.4 ? "#ff6d1f" : "#ffe066",
+            size: 0.52,
+            life: 0.65,
+            gravity: 4,
+            hdr: 1.85,
+          });
+        }
+      } else if (hz.type === "geyser") {
+        const st = getCyclicHazardState(hz, simElapsed);
+        if (st.state === "active") {
+          v.plume.visible = true;
+          const sc = 0.75 + Math.sin(nowSec * 28) * 0.2;
+          v.plume.scale.set(sc, 0.85 + st.t * 0.3, sc);
+          v.warnRing.material.opacity = 0.95;
+          if (Math.random() < 0.5) {
+            this.particleSys.emit({
+              x: hz.x + (Math.random() - 0.5) * hz.r * 0.8,
+              y: 1.5 + Math.random() * 6,
+              z: hz.z + (Math.random() - 0.5) * hz.r * 0.8,
+              vx: (Math.random() - 0.5) * 4,
+              vy: 12 + Math.random() * 6,
+              vz: (Math.random() - 0.5) * 4,
+              color: "#ff9f1a",
+              size: 0.85,
+              life: 0.45,
+              gravity: 10,
+              hdr: 2.0,
+            });
+          }
+        } else if (st.state === "warn") {
+          v.plume.visible = false;
+          v.warnRing.material.opacity = 0.4 + Math.abs(Math.sin(nowSec * 14)) * 0.55;
+        } else {
+          v.plume.visible = false;
+          v.warnRing.material.opacity = 0.18;
+        }
+      } else if (hz.type === "spikes") {
+        const st = getCyclicHazardState(hz, simElapsed);
+        if (st.state === "active") {
+          const rise = Math.min(1, st.t * 6) * Math.min(1, (1 - st.t) * 6);
+          v.spikesGroup.position.y = -2.2 + rise * 2.25;
+          v.warnRing.material.opacity = 0.92;
+        } else if (st.state === "warn") {
+          v.spikesGroup.position.y = -1.9 + Math.sin(nowSec * 22) * 0.12;
+          v.warnRing.material.opacity = 0.45 + Math.abs(Math.sin(nowSec * 16)) * 0.5;
+        } else {
+          v.spikesGroup.position.y = -2.4;
+          v.warnRing.material.opacity = 0.16;
+        }
+      } else if (hz.type === "bumper") {
+        v.mesh.scale.setScalar(1 + Math.sin(nowSec * 4 + hz.x) * 0.03);
+      }
     }
 
     // Sync karts
@@ -1621,6 +2033,44 @@ export class ArenaRenderer {
     ctx.fillStyle = "rgba(255,255,255,0.28)";
     for (const o of arena.obstacles) {
       ctx.fillRect(mx(o.cx - o.hw), mz(o.cz - o.hh), o.hw * 2 * sx, o.hh * 2 * sz);
+    }
+
+    // Draw arena traps on minimap
+    const simEl = snapshot.el || 0;
+    for (const hz of arena.hazards || []) {
+      if (hz.type === "lava") {
+        ctx.fillStyle = "rgba(255, 90, 20, 0.72)";
+        ctx.beginPath();
+        ctx.arc(mx(hz.x), mz(hz.z), hz.r * sx, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (hz.type === "icePatch") {
+        ctx.fillStyle = "rgba(125, 211, 252, 0.38)";
+        ctx.beginPath();
+        ctx.arc(mx(hz.x), mz(hz.z), hz.r * sx, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (hz.type === "turntable") {
+        ctx.strokeStyle = "rgba(250, 204, 21, 0.45)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(mx(hz.cx), mz(hz.cz), hz.r * sx, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (hz.type === "spinner") {
+        const baseAng = simEl * hz.speed;
+        ctx.strokeStyle = "#facc15";
+        ctx.lineWidth = 2;
+        for (let k = 0; k < (hz.arms || 2); k++) {
+          const a = baseAng + (k / (hz.arms || 2)) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(mx(hz.cx + Math.cos(a) * hz.inner), mz(hz.cz + Math.sin(a) * hz.inner));
+          ctx.lineTo(mx(hz.cx + Math.cos(a) * hz.len), mz(hz.cz + Math.sin(a) * hz.len));
+          ctx.stroke();
+        }
+      } else if (hz.type === "geyser" || hz.type === "spikes") {
+        ctx.fillStyle = hz.type === "geyser" ? "#ff9f1a" : "#38bdf8";
+        ctx.beginPath();
+        ctx.arc(mx(hz.x), mz(hz.z), 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     ctx.fillStyle = "#facc15";

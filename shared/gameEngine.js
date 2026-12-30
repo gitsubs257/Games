@@ -2,7 +2,7 @@
 // Runs identically in Node.js (server.mjs), P2P host browser (net.js),
 // and the landing screen live demo arena.
 
-import { getArena } from "./arenas.js";
+import { getArena, getCyclicHazardState } from "./arenas.js";
 import {
   BOT_NAMES,
   KART_COLORS,
@@ -219,6 +219,7 @@ export class GameEngine {
       ammo: 0,
       fireCooldown: 0,
       hitFlash: 0,
+      hazardCooldown: 0,
       lastHitBy: null,
       lastHitAt: 0,
       kills: 0,
@@ -369,6 +370,7 @@ export class GameEngine {
       p.ammo = 0;
       p.fireCooldown = 0;
       p.hitFlash = 0;
+      p.hazardCooldown = 0;
       p.lastHitBy = null;
       p.lastHitAt = 0;
       p.kills = 0;
@@ -594,6 +596,32 @@ export class GameEngine {
       }
     }
 
+    // Dodge hazardous arena traps (lava pools, active/warning geysers & spikes, bumpers)
+    for (const hz of this.arena.hazards || []) {
+      if (hz.type === "lava" || hz.type === "bumper") {
+        const dx = p.x - hz.x;
+        const dz = p.z - hz.z;
+        const avoidR = hz.r + 6.2;
+        const d = Math.hypot(dx, dz);
+        if (d < avoidR && d > 0.01) {
+          const w = hz.type === "lava" ? 3.2 : 1.8;
+          desiredX += (dx / d) * w;
+          desiredZ += (dz / d) * w;
+        }
+      } else if (hz.type === "geyser" || hz.type === "spikes") {
+        const st = getCyclicHazardState(hz, this.elapsed);
+        if (st.state !== "idle") {
+          const dx = p.x - hz.x;
+          const dz = p.z - hz.z;
+          const d = Math.hypot(dx, dz);
+          if (d < hz.r + 6.0 && d > 0.01) {
+            desiredX += (dx / d) * 2.8;
+            desiredZ += (dz / d) * 2.8;
+          }
+        }
+      }
+    }
+
     // Keep away from arena boundary walls
     const margin = 8;
     if (p.x > this.arena.halfW - margin) desiredX -= 2.4;
@@ -617,6 +645,7 @@ export class GameEngine {
 
   updatePlayer(p, dt) {
     if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
+    if (p.hazardCooldown > 0) p.hazardCooldown = Math.max(0, p.hazardCooldown - dt);
     if (p.shieldTimer > 0) p.shieldTimer = Math.max(0, p.shieldTimer - dt);
     if (p.nitroTimer > 0) p.nitroTimer = Math.max(0, p.nitroTimer - dt);
     if (p.padBoostTimer > 0) p.padBoostTimer = Math.max(0, p.padBoostTimer - dt);
@@ -690,10 +719,19 @@ export class GameEngine {
     p.steerVisual = input.steer;
     p.wheelSpin += p.speed * dt * 0.9;
 
-    // Velocity blending for smooth, controllable grip
+    // Velocity blending for smooth, controllable grip (slippery on mirror ice patches!)
+    let onIce = false;
+    if (p.y <= 0.35 && this.arena.hazards) {
+      for (const hz of this.arena.hazards) {
+        if (hz.type === "icePatch" && distSq(p.x, p.z, hz.x, hz.z) < hz.r * hz.r) {
+          onIce = true;
+          break;
+        }
+      }
+    }
     const targetVx = Math.cos(p.angle) * p.speed;
     const targetVz = Math.sin(p.angle) * p.speed;
-    const grip = p.drifting ? 5.8 : 13.0;
+    const grip = onIce ? (p.drifting ? 2.0 : 2.9) : (p.drifting ? 5.8 : 13.0);
     p.vx += (targetVx - p.vx) * Math.min(1, grip * dt);
     p.vz += (targetVz - p.vz) * Math.min(1, grip * dt);
 
@@ -747,6 +785,9 @@ export class GameEngine {
         }
       }
     }
+
+    // Arena-specific interactive traps & hazards
+    this.applyHazards(p, dt);
 
     // Boost pads
     if (p.y <= 0.6) {
@@ -925,6 +966,132 @@ export class GameEngine {
       }
     }
     return bestId;
+  }
+
+  applyHazards(p, dt) {
+    const hazards = this.arena.hazards;
+    if (!hazards || !hazards.length || !p.alive) return;
+    const elapsed = this.elapsed;
+
+    for (const hz of hazards) {
+      if (hz.type === "turntable" && p.y <= 0.35) {
+        const dx = p.x - hz.cx;
+        const dz = p.z - hz.cz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < hz.r * hz.r) {
+          const da = hz.speed * dt;
+          const cos = Math.cos(da);
+          const sin = Math.sin(da);
+          p.x = hz.cx + dx * cos - dz * sin;
+          p.z = hz.cz + dx * sin + dz * cos;
+          p.angle = wrapAngle(p.angle + da * 0.55);
+        }
+      } else if (hz.type === "bumper") {
+        if (p.y > 2.8) continue;
+        const dx = p.x - hz.x;
+        const dz = p.z - hz.z;
+        const minD = hz.r + KART_RADIUS;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minD * minD && d2 > 1e-6) {
+          const d = Math.sqrt(d2);
+          const nx = dx / d;
+          const nz = dz / d;
+          p.x = hz.x + nx * minD;
+          p.z = hz.z + nz * minD;
+          const knock = hz.knock || 28;
+          p.vx = nx * knock;
+          p.vz = nz * knock;
+          p.speed = Math.max(Math.abs(p.speed) * 0.55, 8);
+          p.vy = Math.max(p.vy, 6.5);
+          if (p.hazardCooldown <= 0) {
+            p.hazardCooldown = 0.45;
+            this.pushEvent({ type: "spark", x: hz.x + nx * hz.r, z: hz.z + nz * hz.r });
+            if (hz.dmg > 0) this.damagePlayer(p, hz.dmg, null, "bumper");
+          }
+        }
+      } else if (hz.type === "lava" && p.y <= 0.45) {
+        const dx = p.x - hz.x;
+        const dz = p.z - hz.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < hz.r * hz.r && p.hazardCooldown <= 0) {
+          p.hazardCooldown = 0.65;
+          const d = Math.hypot(dx, dz) || 1;
+          // Pop kart upward & gently outward so you feel the lava sizzle & can escape!
+          p.vx += (dx / d) * 14;
+          p.vz += (dz / d) * 14;
+          p.vy = Math.max(p.vy, 11.5);
+          p.y = Math.max(p.y, 0.15);
+          this.pushEvent({ type: "explosion", x: p.x, z: p.z, r: 4.5 });
+          this.damagePlayer(p, hz.dmg || 22, null, "lava");
+        }
+      } else if (hz.type === "geyser") {
+        const st = getCyclicHazardState(hz, elapsed);
+        if (st.state === "active" && p.y <= 6.5) {
+          if (distSq(p.x, p.z, hz.x, hz.z) < (hz.r + KART_RADIUS * 0.4) ** 2 && p.hazardCooldown <= 0) {
+            p.hazardCooldown = 0.85;
+            p.vy = 24;
+            p.y = Math.max(p.y, 0.25);
+            const ang = Math.atan2(p.z - hz.z, p.x - hz.x);
+            p.vx += Math.cos(ang) * 12;
+            p.vz += Math.sin(ang) * 12;
+            this.pushEvent({ type: "explosion", x: hz.x, z: hz.z, r: hz.r * 1.4 });
+            this.damagePlayer(p, hz.dmg || 24, null, "geyser");
+          }
+        }
+      } else if (hz.type === "spikes") {
+        const st = getCyclicHazardState(hz, elapsed);
+        if (st.state === "active" && p.y <= 2.4) {
+          if (distSq(p.x, p.z, hz.x, hz.z) < (hz.r + KART_RADIUS * 0.35) ** 2 && p.hazardCooldown <= 0) {
+            p.hazardCooldown = 0.8;
+            p.vy = Math.max(p.vy, 12.5);
+            p.y = Math.max(p.y, 0.2);
+            this.pushEvent({ type: "spark", x: p.x, z: p.z });
+            this.damagePlayer(p, hz.dmg || 22, null, "spikes");
+          }
+        }
+      } else if (hz.type === "spinner" && p.y <= 2.8) {
+        const baseAng = elapsed * hz.speed;
+        const arms = hz.arms || 2;
+        const rMin = hz.inner || 3.2;
+        const rMax = hz.len || 18;
+        const hitDist = (hz.width || 1.0) + KART_RADIUS * 0.85;
+        for (let k = 0; k < arms; k++) {
+          const ang = baseAng + (k / arms) * Math.PI * 2;
+          const ax = Math.cos(ang);
+          const az = Math.sin(ang);
+          const relX = p.x - hz.cx;
+          const relZ = p.z - hz.cz;
+          const proj = clamp(relX * ax + relZ * az, rMin, rMax);
+          const cx = hz.cx + ax * proj;
+          const cz = hz.cz + az * proj;
+          const dx = p.x - cx;
+          const dz = p.z - cz;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < hitDist * hitDist) {
+            const d = Math.sqrt(d2) || 0.001;
+            const nx = dx / d;
+            const nz = dz / d;
+            // Push cleanly out of the spinning bar
+            p.x = cx + nx * hitDist;
+            p.z = cz + nz * hitDist;
+            // Impart tangential sweep impulse in direction of bar spin!
+            const sign = hz.speed >= 0 ? 1 : -1;
+            const tx = -az * sign;
+            const tz = ax * sign;
+            const knock = hz.knock || 26;
+            p.vx = tx * knock + nx * 10;
+            p.vz = tz * knock + nz * 10;
+            p.vy = Math.max(p.vy, 7.5);
+            if (p.hazardCooldown <= 0) {
+              p.hazardCooldown = 0.65;
+              this.pushEvent({ type: "spark", x: cx, z: cz });
+              if (hz.dmg > 0) this.damagePlayer(p, hz.dmg, null, "spinner");
+            }
+            break;
+          }
+        }
+      }
+    }
   }
 
   resolveKartCollisions() {
@@ -1268,6 +1435,7 @@ export class GameEngine {
 
     return {
       t: this.tickCount,
+      el: round2(this.elapsed),
       phase: this.phase,
       arenaId: this.arena.id,
       modeId: this.modeId,

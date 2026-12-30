@@ -21,8 +21,8 @@ assert.equal(snap.players.length, 10);
 assert.equal(snap.arenaId, "park");
 assert.ok(generateRoomCode().length === 5);
 
-// 2. Test weapon firing & explosion damage
-const duel = new GameEngine({ arenaId: "neon", modeId: "timed", botFill: false, botCount: 0 });
+// 2. Test weapon firing & explosion damage on Lava Mountains + trap verification
+const duel = new GameEngine({ arenaId: "lava", modeId: "timed", botFill: false, botCount: 0 });
 duel.addPlayer({ id: "a", name: "Alpha" });
 duel.addPlayer({ id: "b", name: "Beta" });
 duel.startMatch({ instant: true });
@@ -34,6 +34,25 @@ pa.weapon = "shockwave"; pa.ammo = 1;
 duel.setInput("a", { throttle: 0, steer: 0, drift: false, fire: true });
 duel.step(1 / 60);
 assert.ok(pb.hp < 100, "Shockwave should damage nearby enemy");
+
+// 2b. Test Lava pool trap damage
+pb.hp = 100; pb.shieldTimer = 0; pb.hazardCooldown = 0;
+pb.x = -17; pb.z = -10; pb.y = 0;
+duel.step(1 / 60);
+assert.ok(pb.hp < 100, "Lava pool should burn player");
+
+// 2c. Test Spinning Wheel arena & spinner bar knockback
+const wheel = new GameEngine({ arenaId: "wheel", modeId: "timed", botFill: false, botCount: 0 });
+wheel.addPlayer({ id: "w", name: "Wheeler" });
+wheel.startMatch({ instant: true });
+const pw = wheel.players.get("w");
+pw.hp = 100; pw.shieldTimer = 0; pw.hazardCooldown = 0; pw.x = 10; pw.z = 0; pw.y = 0;
+wheel.step(1 / 60);
+assert.ok(pw.hp < 100, "Spinning bar should hit player at (10, 0)");
+
+// 2d. Test Frozen Palace arena list & no canyon/neon
+import { ARENA_LIST } from "../shared/arenas.js";
+assert.deepEqual(ARENA_LIST.map((a) => a.id), ["park", "lava", "wheel", "ice"]);
 
 // 3. Live WebSocket server test (10 players create + join with room code + 11th rejected)
 const PORT = 3456;

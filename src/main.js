@@ -327,13 +327,14 @@ function updateFromSnapshot(snap) {
   }
 
   // Kill feed
+  const HAZARD_LABELS = { lava: "🔥 Lava", geyser: "🌋 Geyser", spinner: "🎡 Spinner", spikes: "❄️ Ice Spikes", bumper: "⚡ Bumper" };
   killFeedEl.replaceChildren(
     ...(snap.killFeed || []).slice(0, 4).map((f) => {
       const div = document.createElement("div");
       div.className = "feed-item";
       const kSpan = document.createElement("span");
       kSpan.style.color = f.killerColor;
-      kSpan.textContent = f.killer || "Arena";
+      kSpan.textContent = f.killer || HAZARD_LABELS[f.kind] || "Arena";
       const mid = document.createTextNode(" 💥 ");
       const vSpan = document.createElement("span");
       vSpan.style.color = f.victimColor;
