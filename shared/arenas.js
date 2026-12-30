@@ -155,12 +155,11 @@ export const ARENAS = {
       { cx: 26, cz: 36, hw: 4.2, hh: 2.0, h: 2.8, kind: "wall" },
     ],
     hazards: [
-      // Central molten drop-hole lava splash (right around the center ring rim)
-      { id: "gy1", type: "geyser", x: -11, z: -8, r: 3.4, period: 4.8, warnDur: 1.0, activeDur: 1.3, phase: 0.0, dmg: 22, onY: 3.4 },
-      { id: "gy2", type: "geyser", x: 11, z: 8, r: 3.4, period: 4.8, warnDur: 1.0, activeDur: 1.3, phase: 2.4, dmg: 22, onY: 3.4 },
-      // Erupting geysers in the outer lava gap visible from the bridges!
-      { id: "gy3", type: "geyser", x: -25, z: -17, r: 4.2, period: 4.2, warnDur: 0.9, activeDur: 1.4, phase: 0.8, dmg: 24 },
-      { id: "gy4", type: "geyser", x: 25, z: 17, r: 4.2, period: 4.2, warnDur: 0.9, activeDur: 1.4, phase: 2.9, dmg: 24 },
+      // Erupting magma geysers ONLY inside the 4 open molten lava gaps (never out of solid floor!)
+      { id: "gy1", type: "geyser", x: -27, z: -20, r: 4.2, period: 4.4, warnDur: 0.95, activeDur: 1.35, phase: 0.0, dmg: 24, onY: -1.8 },
+      { id: "gy2", type: "geyser", x: 27, z: -20, r: 4.2, period: 4.4, warnDur: 0.95, activeDur: 1.35, phase: 2.2, dmg: 24, onY: -1.8 },
+      { id: "gy3", type: "geyser", x: -27, z: 20, r: 4.2, period: 4.8, warnDur: 0.95, activeDur: 1.35, phase: 1.1, dmg: 24, onY: -1.8 },
+      { id: "gy4", type: "geyser", x: 27, z: 20, r: 4.2, period: 4.8, warnDur: 0.95, activeDur: 1.35, phase: 3.3, dmg: 24, onY: -1.8 },
       // Magma bumpers on outer ring corners
       { id: "mb1", type: "bumper", x: -48, z: -26, r: 2.6, knock: 24, dmg: 8 },
       { id: "mb2", type: "bumper", x: 48, z: 26, r: 2.6, knock: 24, dmg: 8 },

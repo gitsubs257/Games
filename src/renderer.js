@@ -1176,13 +1176,20 @@ export class ArenaRenderer {
         if (pl.kind === "hexCenter" || pl.kind === "hexDeck") {
           const deckH = pl.kind === "hexCenter" ? 3.8 : 2.2;
           const platTex = makeHexMagmaTexture(Math.max(1, (pl.hw * 2) / 14), Math.max(1, (pl.hh * 2) / 14));
+          const topHexMat = new THREE.MeshStandardMaterial({
+            map: platTex,
+            roughness: 0.72,
+            metalness: 0.1,
+          });
+          const sideBasaltMat = new THREE.MeshStandardMaterial({
+            color: 0x1d3a39,
+            roughness: 0.86,
+            metalness: 0.08,
+          });
+          // Crisp hexagons on top only; clean slate basalt walls on sides (no stretching!)
           const platMesh = new THREE.Mesh(
             new THREE.BoxGeometry(pl.hw * 2, deckH, pl.hh * 2),
-            new THREE.MeshStandardMaterial({
-              map: platTex,
-              roughness: 0.72,
-              metalness: 0.1,
-            }),
+            [sideBasaltMat, sideBasaltMat, topHexMat, sideBasaltMat, sideBasaltMat, sideBasaltMat],
           );
           platMesh.position.set(pl.cx, pl.y - deckH / 2, pl.cz);
           platMesh.receiveShadow = true;
@@ -1575,36 +1582,37 @@ export class ArenaRenderer {
         this.arenaGroup.add(pool);
         this.hazardVisuals.push({ hz, mesh: pool });
       } else if (hz.type === "geyser") {
-        // Volcanic vent grate + warning ring + erupting HDR fire column
+        // Volcanic vent grate + warning ring + erupting HDR fire column seated at exact hz.onY!
+        const gyY = hz.onY !== undefined ? hz.onY : 0;
         const base = new THREE.Mesh(
-          new THREE.CylinderGeometry(hz.r * 0.92, hz.r * 1.05, 0.26, 20),
-          new THREE.MeshStandardMaterial({ color: 0x231a1a, roughness: 0.85 }),
+          new THREE.CylinderGeometry(hz.r * 0.92, hz.r * 1.12, 0.34, 20),
+          new THREE.MeshStandardMaterial({ color: 0x261a19, roughness: 0.88 }),
         );
-        base.position.set(hz.x, 0.13, hz.z);
+        base.position.set(hz.x, gyY + 0.17, hz.z);
         this.arenaGroup.add(base);
         const warnRing = new THREE.Mesh(
-          new THREE.RingGeometry(hz.r * 0.55, hz.r * 0.95, 24),
+          new THREE.RingGeometry(hz.r * 0.55, hz.r * 0.96, 24),
           new THREE.MeshBasicMaterial({
             color: new THREE.Color(2.1, 0.72, 0.08),
             side: THREE.DoubleSide,
             transparent: true,
-            opacity: 0.35,
+            opacity: 0.4,
             toneMapped: false,
           }),
         );
         warnRing.rotation.x = -Math.PI / 2;
-        warnRing.position.set(hz.x, 0.3, hz.z);
+        warnRing.position.set(hz.x, gyY + 0.36, hz.z);
         this.arenaGroup.add(warnRing);
         const plume = new THREE.Mesh(
-          new THREE.CylinderGeometry(hz.r * 0.5, hz.r * 0.88, 12, 16),
+          new THREE.CylinderGeometry(hz.r * 0.42, hz.r * 0.82, 13, 14),
           new THREE.MeshBasicMaterial({
-            color: new THREE.Color(2.4, 0.88, 0.18),
+            color: new THREE.Color(2.2, 0.62, 0.1),
             transparent: true,
-            opacity: 0.88,
+            opacity: 0.86,
             toneMapped: false,
           }),
         );
-        plume.position.set(hz.x, 6, hz.z);
+        plume.position.set(hz.x, gyY + 6.5, hz.z);
         plume.visible = false;
         this.arenaGroup.add(plume);
         this.hazardVisuals.push({ hz, warnRing, plume });
@@ -2064,7 +2072,7 @@ export class ArenaRenderer {
           if (Math.random() < 0.5) {
             this.particleSys.emit({
               x: hz.x + (Math.random() - 0.5) * hz.r * 0.8,
-              y: 1.5 + Math.random() * 6,
+              y: (hz.onY ?? 0) + 1.0 + Math.random() * 6,
               z: hz.z + (Math.random() - 0.5) * hz.r * 0.8,
               vx: (Math.random() - 0.5) * 4,
               vy: 12 + Math.random() * 6,
