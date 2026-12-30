@@ -61,6 +61,17 @@ pw.hp = 100; pw.shieldTimer = 0; pw.hazardCooldown = 0; pw.x = 10; pw.z = 0; pw.
 wheel.step(1 / 60);
 assert.ok(pw.hp < 100, "Spinning bar should hit player at (10, 0)");
 
+// 2d. Test match-end transition from 0.01s -> ended with rankings
+const fin = new GameEngine({ arenaId: "park", modeId: "timed", botFill: true, botCount: 2 });
+fin.addPlayer({ id: "h", name: "HostFin" });
+fin.startMatch({ instant: true });
+fin.timeLeft = 0.01;
+fin.step(1 / 60);
+const finSnap = fin.getSnapshot(true);
+assert.equal(finSnap.phase, "ended", "Match must transition to ended when timeLeft reaches 0");
+assert.equal(finSnap.tl, 0, "timeLeft must clamp to 0");
+assert.ok(Array.isArray(finSnap.rankings) && finSnap.rankings.length === 3, "Ended snapshot must include rankings");
+
 // 3. Live WebSocket server test (10 players create + join with room code + 11th rejected)
 const PORT = 3456;
 const { spawn } = await import("node:child_process");

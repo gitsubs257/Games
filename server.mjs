@@ -211,15 +211,18 @@ setInterval(() => {
   }
   if (steps >= 3) accum = 0;
 
-  if (bcastAccum >= BCAST_INTERVAL) {
-    bcastAccum = 0;
-    for (const room of rooms.values()) {
-      if (room.clients.size === 0) continue;
-      // Lobby/ended states already push immediately on change — avoid 20Hz idle spam
-      if (room.engine.phase === "lobby" || room.engine.phase === "ended") continue;
-      const snapshot = room.engine.getSnapshot(true);
-      broadcastRoom(room, { type: "snapshot", roomCode: room.code, snapshot });
-    }
+  // Always flush phase transitions (e.g. playing -> ended at 0:00) immediately!
+  const shouldBcast = bcastAccum >= BCAST_INTERVAL;
+  if (shouldBcast) bcastAccum = 0;
+
+  for (const room of rooms.values()) {
+    if (room.clients.size === 0) continue;
+    const phase = room.engine.phase;
+    const phaseChanged = room._lastBroadcastPhase !== phase;
+    if (!phaseChanged && (!shouldBcast || phase === "lobby" || phase === "ended")) continue;
+    room._lastBroadcastPhase = phase;
+    const snapshot = room.engine.getSnapshot(true);
+    broadcastRoom(room, { type: "snapshot", roomCode: room.code, snapshot });
   }
 }, Math.floor(1000 / TICK_RATE));
 

@@ -232,9 +232,19 @@ function updateFromSnapshot(snap) {
   if (!snap) return;
 
   // Handle view transitions
-  if (snap.phase === "lobby" && currentView !== "lobby") setView("lobby");
-  else if ((snap.phase === "countdown" || snap.phase === "playing") && currentView !== "game") setView("game");
-  else if (snap.phase === "ended" && currentView !== "end") {
+  if (snap.phase === "lobby" && currentView !== "lobby") {
+    hudCache.lobbyKey = "";
+    setView("lobby");
+  } else if ((snap.phase === "countdown" || snap.phase === "playing") && currentView !== "game") {
+    hudCache.cd = -1;
+    hudCache.timer = "";
+    hudCache.hp = -1;
+    hudCache.k = -1;
+    hudCache.d = -1;
+    hudCache.wKey = "";
+    hudCache.feedKey = "__init__";
+    setView("game");
+  } else if (snap.phase === "ended" && currentView !== "end") {
     setView("end");
     renderEndScreen(snap);
     if (lastPhase !== "ended") sound.victory();
@@ -459,7 +469,20 @@ function escapeHtml(s) {
 }
 
 function renderEndScreen(snap) {
-  const ranks = snap.rankings || [];
+  const ranks =
+    snap.rankings && snap.rankings.length
+      ? snap.rankings
+      : [...(snap.players || [])]
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            color: p.color,
+            kills: p.k ?? 0,
+            deaths: p.d ?? 0,
+            bestStreak: p.sk ?? 0,
+            damageDealt: p.dmg ?? 0,
+          }))
+          .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.damageDealt - a.damageDealt);
   const winner = ranks[0];
   $("end-winner").textContent = winner ? `🏆 ${winner.name} Wins!` : "Match Complete!";
 

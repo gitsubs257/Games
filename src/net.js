@@ -289,6 +289,7 @@ export class NetClient {
     let last = performance.now();
     let accum = 0;
     let bcast = 0;
+    this._lastP2PBroadcastPhase = null;
     // 20Hz smooth snapshots reduce WebRTC DataChannel load & host serialization overhead
     const bcastInterval = 1 / 20;
     this._hostLoop = setInterval(() => {
@@ -305,12 +306,15 @@ export class NetClient {
         steps++;
       }
       if (steps >= 3) accum = 0;
-      if (bcast >= bcastInterval) {
-        bcast = 0;
-        // Skip periodic broadcasts while idle in lobby/ended (pushed immediately on change)
-        if (this.hostEngine.phase === "lobby" || this.hostEngine.phase === "ended") return;
-        this._broadcastP2PSnapshot(this.hostEngine.getSnapshot(true));
-      }
+
+      const phase = this.hostEngine.phase;
+      const phaseChanged = this._lastP2PBroadcastPhase !== phase;
+      const shouldBcast = bcast >= bcastInterval;
+      if (shouldBcast) bcast = 0;
+      // Always flush phase transitions immediately so match end (0:00) NEVER gets dropped!
+      if (!phaseChanged && (!shouldBcast || phase === "lobby" || phase === "ended")) return;
+      this._lastP2PBroadcastPhase = phase;
+      this._broadcastP2PSnapshot(this.hostEngine.getSnapshot(true));
     }, Math.floor(1000 / TICK_RATE));
   }
 
