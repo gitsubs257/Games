@@ -221,11 +221,11 @@ function formatTime(sec) {
   return `${m}:${String(r).padStart(2, "0")}`;
 }
 
-function showKoBanner(text) {
-  koBanner.textContent = text;
+function showKoBanner(htmlContent) {
+  koBanner.innerHTML = htmlContent;
   koBanner.hidden = false;
   clearTimeout(koBannerTimer);
-  koBannerTimer = setTimeout(() => { koBanner.hidden = true; }, 2200);
+  koBannerTimer = setTimeout(() => { koBanner.hidden = true; }, 2600);
 }
 
 function updateFromSnapshot(snap) {
@@ -274,9 +274,14 @@ function updateFromSnapshot(snap) {
         sound.ko(meKill, meDie);
         if (meKill) {
           const streakText = ev.streak >= 3 ? ` · ${ev.streak} STREAK!` : ev.streak === 2 ? " · DOUBLE KO!" : "";
-          showKoBanner(`SMASHED ${ev.victimName}!${streakText}`);
+          showKoBanner(`You smashed <span class="ko-name">${escapeHtml(ev.victimName)}</span>!${streakText}`);
         } else if (meDie) {
-          showKoBanner(ev.killerName ? `SMASHED BY ${ev.killerName}` : "WRECKED!");
+          const wName = WEAPONS[ev.kind]?.name || (ev.kind === "lava" ? "lava" : ev.kind === "geyser" ? "fire geyser" : ev.kind === "spinner" ? "spinner" : ev.kind === "spikes" ? "ice spikes" : ev.kind || "attack");
+          showKoBanner(
+            ev.killerName
+              ? `You were smashed by <span class="ko-name">${escapeHtml(ev.killerName)}</span>'s ${escapeHtml(wName.toLowerCase())}`
+              : `You were wrecked by ${escapeHtml(wName)}!`,
+          );
         }
       }
     }

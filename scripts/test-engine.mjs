@@ -35,11 +35,18 @@ duel.setInput("a", { throttle: 0, steer: 0, drift: false, fire: true });
 duel.step(1 / 60);
 assert.ok(pb.hp < 100, "Shockwave should damage nearby enemy");
 
-// 2b. Test Lava pool trap damage
+// 2b. Test multi-level Lava Mountains open lava drop-pit damage & bridge elevation
 pb.hp = 100; pb.shieldTimer = 0; pb.hazardCooldown = 0;
-pb.x = -17; pb.z = -10; pb.y = 0;
+pb.x = -25; pb.z = -18; pb.y = -0.7; pb.vx = 0; pb.vy = 0; pb.vz = 0;
 duel.step(1 / 60);
-assert.ok(pb.hp < 100, "Lava pool should burn player");
+assert.ok(pb.hp < 100, "Falling into open lava pit should burn player");
+
+import { ARENA_LIST, getGroundInfo, getArena } from "../shared/arenas.js";
+const lavaBridge = getGroundInfo(getArena("lava"), 0, -20.5, 1.5);
+assert.ok(lavaBridge.overLava === false && lavaBridge.y > 1.2 && lavaBridge.y < 2.2, "Bridge ramp should elevate smoothly");
+const parkRamp = getGroundInfo(getArena("park"), -32, -19.5, 1.5);
+assert.ok(parkRamp.y > 1.2 && parkRamp.y < 2.2, "Sunny Park purple ramp should elevate smoothly");
+assert.deepEqual(ARENA_LIST.map((a) => a.id), ["park", "lava", "wheel", "ice"]);
 
 // 2c. Test Spinning Wheel arena & spinner bar knockback
 const wheel = new GameEngine({ arenaId: "wheel", modeId: "timed", botFill: false, botCount: 0 });
@@ -49,10 +56,6 @@ const pw = wheel.players.get("w");
 pw.hp = 100; pw.shieldTimer = 0; pw.hazardCooldown = 0; pw.x = 10; pw.z = 0; pw.y = 0;
 wheel.step(1 / 60);
 assert.ok(pw.hp < 100, "Spinning bar should hit player at (10, 0)");
-
-// 2d. Test Frozen Palace arena list & no canyon/neon
-import { ARENA_LIST } from "../shared/arenas.js";
-assert.deepEqual(ARENA_LIST.map((a) => a.id), ["park", "lava", "wheel", "ice"]);
 
 // 3. Live WebSocket server test (10 players create + join with room code + 11th rejected)
 const PORT = 3456;

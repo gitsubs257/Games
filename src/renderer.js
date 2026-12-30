@@ -134,6 +134,147 @@ function makeRubberTextures() {
   return { map, bumpMap };
 }
 
+function makeHexMagmaTexture(tilesX = 4, tilesY = 4) {
+  const size = 256;
+  const cv = document.createElement("canvas");
+  cv.width = size;
+  cv.height = size;
+  const ctx = cv.getContext("2d");
+  // Dark slate-teal hexagonal tile surface with glowing orange magma seams!
+  ctx.fillStyle = "#f97316";
+  ctx.fillRect(0, 0, size, size);
+  const r = 42;
+  const h = Math.sqrt(3) * r;
+  const drawHex = (cx, cy) => {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i;
+      const px = cx + Math.cos(a) * (r - 3.2);
+      const py = cy + Math.sin(a) * (r - 3.2);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = "#2d5857";
+    ctx.fill();
+    ctx.strokeStyle = "#3f7472";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  };
+  for (let row = -1; row < size / (h * 0.5) + 2; row++) {
+    for (let col = -1; col < size / (r * 3) + 2; col++) {
+      const ox = col * r * 3 + (row % 2 ? r * 1.5 : 0);
+      const oy = row * (h * 0.5);
+      drawHex(ox, oy);
+    }
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(tilesX, tilesY);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeMoltenLavaTexture() {
+  const size = 256;
+  const cv = document.createElement("canvas");
+  cv.width = size;
+  cv.height = size;
+  const ctx = cv.getContext("2d");
+  const g = ctx.createRadialGradient(size * 0.5, size * 0.5, 18, size * 0.5, size * 0.5, size * 0.72);
+  g.addColorStop(0, "#ffe066");
+  g.addColorStop(0.45, "#ff7700");
+  g.addColorStop(1, "#e63900");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 18; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const rad = 14 + Math.random() * 28;
+    const bg = ctx.createRadialGradient(x, y, 2, x, y, rad);
+    bg.addColorStop(0, "rgba(255, 238, 120, 0.55)");
+    bg.addColorStop(1, "rgba(255, 90, 0, 0)");
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeGrateBridgeTexture() {
+  const size = 128;
+  const cv = document.createElement("canvas");
+  cv.width = size;
+  cv.height = size;
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#525864";
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = "#363c46";
+  ctx.lineWidth = 4;
+  for (let i = -size; i < size * 2; i += 20) {
+    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + size, size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(i + size, 0); ctx.lineTo(i, size); ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeRaceTrackTexture() {
+  const w = 1024;
+  const h = 768;
+  const cv = document.createElement("canvas");
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#9aa2aa";
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = "rgba(255,255,255,0.88)";
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.roundRect(62, 58, w - 124, h - 116, 120);
+  ctx.stroke();
+
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.roundRect(220, 195, w - 440, h - 390, 95);
+  ctx.stroke();
+
+  for (let i = 0; i < 12; i++) {
+    ctx.fillStyle = i % 2 === 0 ? "#ef4444" : "#ffffff";
+    ctx.fillRect(360 + i * 26, 200, 26, 16);
+    ctx.fillRect(360 + i * 26, h - 216, 26, 16);
+  }
+
+  ctx.strokeStyle = "rgba(255,255,255,0.92)";
+  ctx.lineWidth = 5;
+  for (let i = 0; i < 4; i++) {
+    const gx = 795 + (i % 2) * 58;
+    const gy = 250 + i * 74;
+    ctx.beginPath();
+    ctx.moveTo(gx - 22, gy + 18);
+    ctx.lineTo(gx - 22, gy - 18);
+    ctx.lineTo(gx + 18, gy - 18);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = "#39c93c";
+  ctx.lineWidth = 28;
+  ctx.strokeRect(0, 0, w, h);
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function makeCheckerTexture(c1, c2, tiles = 8, isNeon = false) {
   const size = 256;
   const cv = document.createElement("canvas");
@@ -360,12 +501,12 @@ class ParticleSystem {
     this.dummy = new THREE.Object3D();
     this.tmpColor = new THREE.Color();
 
-    // Glowing HDR particle octahedron pool — 1 draw call total!
-    const geo = new THREE.OctahedronGeometry(0.22, 0);
+    // Rounded cartoon puff-cloud / HDR spark pool — 1 draw call total!
+    const geo = new THREE.SphereGeometry(0.28, 7, 5);
     const mat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
@@ -988,11 +1129,11 @@ export class ArenaRenderer {
       this.bloomPass.threshold = th.bloomThreshold ?? 1.22;
     }
 
-    // Ground plane (lava sea / royal sky floor / snowfield / grass meadow)
+    // Ground plane (molten lava sea / grass meadow / sky floor / snowfield)
     const groundMat = th.isVolcanic
       ? new THREE.MeshBasicMaterial({
-          map: makeCheckerTexture(th.ground, th.groundAlt, 10, false),
-          color: new THREE.Color(1.18, 0.72, 0.55),
+          map: makeMoltenLavaTexture(),
+          color: new THREE.Color(1.22, 0.95, 0.78),
           toneMapped: false,
         })
       : new THREE.MeshStandardMaterial({
@@ -1002,27 +1143,151 @@ export class ArenaRenderer {
           envMapIntensity: th.isIce ? 0.55 : 0.25,
         });
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(arena.halfW * 2 + 150, arena.halfH * 2 + 150),
+      new THREE.PlaneGeometry(arena.halfW * 2 + 180, arena.halfH * 2 + 180),
       groundMat,
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.15;
+    ground.position.y = th.isVolcanic ? -1.8 : -0.15;
     if (!th.isVolcanic) ground.receiveShadow = true;
     this.arenaGroup.add(ground);
 
-    // Track deck
-    const deck = new THREE.Mesh(
-      new THREE.PlaneGeometry(arena.halfW * 2, arena.halfH * 2),
-      new THREE.MeshStandardMaterial({
-        map: makeCheckerTexture(th.track, th.trackAlt || "#434b57", 8, Boolean(th.isCarnival)),
-        roughness: th.isIce ? 0.38 : th.isVolcanic ? 0.85 : 0.88,
-        metalness: th.isCarnival ? 0.18 : th.isIce ? 0.12 : 0.04,
-        envMapIntensity: th.isIce ? 0.5 : 0.28,
-      }),
-    );
-    deck.rotation.x = -Math.PI / 2;
-    deck.receiveShadow = true;
-    this.arenaGroup.add(deck);
+    // Track deck (skip flat deck on Lava Mountains — multi-level floating hex islands!)
+    if (!arena.hasLavaPit) {
+      const deckTex = th.isRacePark
+        ? makeRaceTrackTexture()
+        : makeCheckerTexture(th.track, th.trackAlt || "#434b57", 8, Boolean(th.isCarnival));
+      const deck = new THREE.Mesh(
+        new THREE.PlaneGeometry(arena.halfW * 2, arena.halfH * 2),
+        new THREE.MeshStandardMaterial({
+          map: deckTex,
+          roughness: th.isIce ? 0.38 : th.isRacePark ? 0.82 : 0.88,
+          metalness: th.isCarnival ? 0.18 : th.isIce ? 0.12 : 0.04,
+          envMapIntensity: th.isIce ? 0.5 : 0.24,
+        }),
+      );
+      deck.rotation.x = -Math.PI / 2;
+      deck.receiveShadow = true;
+      this.arenaGroup.add(deck);
+    }
+
+    // Multi-level elevated decks / floating volcanic hex islands (world-scaled regular hexagons!)
+    if (arena.platforms) {
+      for (const pl of arena.platforms) {
+        if (pl.kind === "hexCenter" || pl.kind === "hexDeck") {
+          const deckH = pl.kind === "hexCenter" ? 3.8 : 2.2;
+          const platTex = makeHexMagmaTexture(Math.max(1, (pl.hw * 2) / 14), Math.max(1, (pl.hh * 2) / 14));
+          const platMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(pl.hw * 2, deckH, pl.hh * 2),
+            new THREE.MeshStandardMaterial({
+              map: platTex,
+              roughness: 0.72,
+              metalness: 0.1,
+            }),
+          );
+          platMesh.position.set(pl.cx, pl.y - deckH / 2, pl.cz);
+          platMesh.receiveShadow = true;
+          platMesh.castShadow = true;
+          this.arenaGroup.add(platMesh);
+          const rim = new THREE.Mesh(
+            new THREE.BoxGeometry(pl.hw * 2 + 0.45, 0.35, pl.hh * 2 + 0.45),
+            new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 0.55, 0.08), toneMapped: false }),
+          );
+          rim.position.set(pl.cx, pl.y - 0.18, pl.cz);
+          this.arenaGroup.add(rim);
+        } else {
+          const body = new THREE.Mesh(
+            new THREE.BoxGeometry(pl.hw * 2, pl.y, pl.hh * 2),
+            new THREE.MeshStandardMaterial({ color: pl.color || "#c026d3", roughness: 0.4 }),
+          );
+          body.position.set(pl.cx, pl.y / 2, pl.cz);
+          body.castShadow = body.receiveShadow = true;
+          this.arenaGroup.add(body);
+          const top = new THREE.Mesh(
+            new THREE.BoxGeometry(pl.hw * 2 + 0.18, 0.24, pl.hh * 2 + 0.18),
+            new THREE.MeshStandardMaterial({ color: pl.topColor || "#f472b6", roughness: 0.3 }),
+          );
+          top.position.set(pl.cx, pl.y - 0.1, pl.cz);
+          top.receiveShadow = true;
+          this.arenaGroup.add(top);
+        }
+      }
+    }
+
+    // Sloped drive-up stunt ramps & red-framed metal-grate lava bridges!
+    const grateTex = arena.hasLavaPit ? makeGrateBridgeTexture() : null;
+    if (arena.ramps) {
+      for (const r of arena.ramps) {
+        const isBridge = r.kind === "bridge";
+        const spanZ = r.dir === "+z" || r.dir === "-z";
+        const run = spanZ ? r.hh * 2 : r.hw * 2;
+        const width = spanZ ? r.hw * 2 : r.hh * 2;
+        const rise = r.yHigh - r.yLow;
+        const hyp = Math.hypot(run, rise);
+        const pitch = Math.atan2(rise, run);
+        const group = new THREE.Group();
+        group.position.set(r.cx, (r.yLow + r.yHigh) / 2, r.cz);
+
+        if (r.dir === "+z") group.rotation.x = -pitch;
+        else if (r.dir === "-z") group.rotation.x = pitch;
+        else if (r.dir === "+x") group.rotation.z = pitch;
+        else if (r.dir === "-x") group.rotation.z = -pitch;
+
+        const deckGeo = spanZ
+          ? new THREE.BoxGeometry(width, 0.45, hyp)
+          : new THREE.BoxGeometry(hyp, 0.45, width);
+        const deckMat = isBridge
+          ? new THREE.MeshStandardMaterial({ map: grateTex, roughness: 0.6, metalness: 0.35 })
+          : new THREE.MeshStandardMaterial({ color: r.topColor || "#f472b6", roughness: 0.32 });
+        const slopeMesh = new THREE.Mesh(deckGeo, deckMat);
+        slopeMesh.position.y = -0.22;
+        slopeMesh.receiveShadow = slopeMesh.castShadow = true;
+        group.add(slopeMesh);
+
+        if (isBridge) {
+          const railGeo = spanZ
+            ? new THREE.BoxGeometry(0.55, 0.85, hyp)
+            : new THREE.BoxGeometry(hyp, 0.85, 0.55);
+          const railMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 });
+          for (const s of [-1, 1]) {
+            const rail = new THREE.Mesh(railGeo, railMat);
+            if (spanZ) rail.position.set(s * (width / 2 - 0.15), 0.12, 0);
+            else rail.position.set(0, 0.12, s * (width / 2 - 0.15));
+            group.add(rail);
+          }
+          const pillar = new THREE.Mesh(
+            new THREE.BoxGeometry(2.2, 6, 2.2),
+            new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 0.42, 0.05), toneMapped: false }),
+          );
+          pillar.position.set(0, -3.2, 0);
+          group.add(pillar);
+        } else {
+          const base = new THREE.Mesh(
+            spanZ ? new THREE.BoxGeometry(width - 0.1, rise * 0.55, run * 0.9) : new THREE.BoxGeometry(run * 0.9, rise * 0.55, width - 0.1),
+            new THREE.MeshStandardMaterial({ color: r.color || "#c026d3", roughness: 0.4 }),
+          );
+          base.position.y = -rise * 0.45;
+          group.add(base);
+        }
+        this.arenaGroup.add(group);
+      }
+    }
+
+    // Instanced curved red cylinder tire-stack barriers (Sunny Park!)
+    if (arena.tireStacks && arena.tireStacks.length) {
+      const tireGeo = new THREE.CylinderGeometry(1.6, 1.68, 2.15, 14);
+      const tireMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.42 });
+      const inst = new THREE.InstancedMesh(tireGeo, tireMat, arena.tireStacks.length);
+      inst.castShadow = inst.receiveShadow = true;
+      const d = new THREE.Object3D();
+      arena.tireStacks.forEach((t, i) => {
+        d.position.set(t.x, t.h / 2, t.z);
+        d.scale.set(t.r / 1.6, t.h / 2.15, t.r / 1.6);
+        d.updateMatrix();
+        inst.setMatrixAt(i, d.matrix);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      this.arenaGroup.add(inst);
+    }
 
     // ─── INSTANCED Perimeter Barrier Blocks (2 draw calls instead of 64!) ───
     const segs = [];
@@ -1166,6 +1431,34 @@ export class ArenaRenderer {
         );
         dome.position.set(obs.cx, obs.h, obs.cz);
         this.arenaGroup.add(dome);
+      } else if (obs.kind === "hexPitRim") {
+        const pit = new THREE.Mesh(
+          new THREE.CylinderGeometry(obs.hw * 0.92, obs.hw * 1.05, obs.h, 8),
+          new THREE.MeshStandardMaterial({ color: 0x22403e, roughness: 0.72 }),
+        );
+        pit.position.set(obs.cx, obs.h / 2 + 1.5, obs.cz);
+        pit.castShadow = pit.receiveShadow = true;
+        this.arenaGroup.add(pit);
+        const magmaWell = new THREE.Mesh(
+          new THREE.CylinderGeometry(obs.hw * 0.72, obs.hw * 0.72, 0.35, 8),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.75, 0.08), toneMapped: false }),
+        );
+        magmaWell.position.set(obs.cx, obs.h + 1.55, obs.cz);
+        this.arenaGroup.add(magmaWell);
+      } else if (obs.kind === "orangeWall") {
+        const ow = new THREE.Mesh(
+          new THREE.BoxGeometry(obs.hw * 2, obs.h, obs.hh * 2),
+          new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.42 }),
+        );
+        ow.position.set(obs.cx, obs.h / 2, obs.cz);
+        ow.castShadow = ow.receiveShadow = true;
+        this.arenaGroup.add(ow);
+        const cap = new THREE.Mesh(
+          new THREE.BoxGeometry(obs.hw * 2 - 0.15, 0.25, obs.hh * 2 - 0.15),
+          new THREE.MeshStandardMaterial({ color: 0xfdba74, roughness: 0.35 }),
+        );
+        cap.position.set(obs.cx, obs.h + 0.08, obs.cz);
+        this.arenaGroup.add(cap);
       } else {
         const m = new THREE.Mesh(
           new THREE.BoxGeometry(obs.hw * 2, obs.h, obs.hh * 2),
@@ -1215,8 +1508,9 @@ export class ArenaRenderer {
       this.arenaGroup.add(m);
     }
 
-    // HDR Glowing Jump pads
+    // HDR Glowing Jump pads (placed at exact deck height pad.onY!)
     for (const pad of arena.jumpPads) {
+      const py = pad.onY || 0;
       const ring = new THREE.Mesh(
         new THREE.CylinderGeometry(pad.r, pad.r * 1.15, 0.36, 20),
         new THREE.MeshStandardMaterial({
@@ -1226,12 +1520,12 @@ export class ArenaRenderer {
           roughness: 0.25,
         }),
       );
-      ring.position.set(pad.x, 0.18, pad.z);
+      ring.position.set(pad.x, py + 0.18, pad.z);
       ring.receiveShadow = true;
       this.arenaGroup.add(ring);
     }
 
-    // Glowing Mystery `?` boxes
+    // Glowing Mystery `?` boxes (placed at exact deck/bridge elevation b.y!)
     const boxGeo = new THREE.BoxGeometry(2.15, 2.15, 2.15);
     const boxMat = new THREE.MeshStandardMaterial({
       map: this.questionTex,
@@ -1242,7 +1536,8 @@ export class ArenaRenderer {
     });
     for (const b of arena.itemBoxes) {
       const mesh = new THREE.Mesh(boxGeo, boxMat);
-      mesh.position.set(b.x, 1.85, b.z);
+      mesh.userData.baseY = (b.y || 0) + 1.85;
+      mesh.position.set(b.x, mesh.userData.baseY, b.z);
       mesh.castShadow = true;
       this.arenaGroup.add(mesh);
       this.boxMeshes.push(mesh);
@@ -1697,7 +1992,7 @@ export class ArenaRenderer {
       if (active) {
         m.rotation.y = nowSec * 1.9 + i;
         m.rotation.x = Math.sin(nowSec * 1.5 + i) * 0.22;
-        m.position.y = 1.85 + Math.sin(nowSec * 3.0 + i) * 0.3;
+        m.position.y = (m.userData.baseY ?? 1.85) + Math.sin(nowSec * 3.0 + i) * 0.3;
       }
     }
 

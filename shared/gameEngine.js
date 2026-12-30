@@ -2,7 +2,7 @@
 // Runs identically in Node.js (server.mjs), P2P host browser (net.js),
 // and the landing screen live demo arena.
 
-import { getArena, getCyclicHazardState } from "./arenas.js";
+import { getArena, getCyclicHazardState, getGroundInfo } from "./arenas.js";
 import {
   BOT_NAMES,
   KART_COLORS,
@@ -112,6 +112,7 @@ export class GameEngine {
     this.itemBoxes = this.arena.itemBoxes.map((b, i) => ({
       id: i,
       x: b.x,
+      y: b.y || 0,
       z: b.z,
       respawn: 0,
     }));
@@ -622,6 +623,20 @@ export class GameEngine {
       }
     }
 
+    // Avoid driving off decks into open molten lava!
+    if (this.arena.hasLavaPit) {
+      const lookX = p.x + Math.cos(p.angle) * 6;
+      const lookZ = p.z + Math.sin(p.angle) * 6;
+      const gi = getGroundInfo(this.arena, lookX, lookZ, p.y);
+      if (gi.overLava) {
+        const toCX = -p.x;
+        const toCZ = -p.z;
+        const d = Math.hypot(toCX, toCZ) || 1;
+        desiredX += (toCX / d) * 3.5;
+        desiredZ += (toCZ / d) * 3.5;
+      }
+    }
+
     // Keep away from arena boundary walls
     const margin = 8;
     if (p.x > this.arena.halfW - margin) desiredX -= 2.4;
@@ -738,13 +753,88 @@ export class GameEngine {
     p.x += p.vx * dt;
     p.z += p.vz * dt;
 
-    // Vertical hop / jump pad physics
-    if (p.y > 0 || p.vy > 0) {
+    // Multi-level ramp / bridge / elevated platform ground height physics
+    const groundInfo = getGroundInfo(this.arena, p.x, p.z, p.y);
+    const groundY = groundInfo.y;
+    if (p.y > groundY + 0.05 || p.vy > 0) {
       p.vy -= GRAVITY * dt;
       p.y += p.vy * dt;
-      if (p.y <= 0) {
-        p.y = 0;
+      if (p.y <= groundY) {
+        p.y = groundY;
         p.vy = 0;
+      }
+    } else {
+      // Smoothly hug slopes going up & down ramps/bridges
+      p.y = groundY;
+    }
+
+    // Falling into open molten lava pit below bridges/islands!
+    if (groundInfo.overLava && p.y <= -0.6 && p.hazardCooldown <= 0) {
+      p.hazardCooldown = 0.9;
+      this.pushEvent({ type: "explosion", x: p.x, z: p.z, r: 6.5 });
+      this.damagePlayer(p, 52, null, "lava");
+      if (p.alive) {
+        const sp = this.pickSpawn(p.id);
+        p.x = sp.x;
+        p.z = sp.z;
+        p.y = 1.6;
+        p.vx = 0;
+        p.vz = 0;
+        p.vy = 0;
+        p.speed = 0;
+      }
+      return;
+    }
+
+    // Solid side-wall collision for elevated decks (Sunny Park ramps lead onto top!)
+    if (this.arena.platforms) {
+      for (const pl of this.arena.platforms) {
+        if (pl.y <= 0.1 || p.y >= pl.y - 1.15) continue;
+        // Skip side block when kart is on a connected ramp entrance
+        let onRamp = false;
+        if (this.arena.ramps) {
+          for (const r of this.arena.ramps) {
+            if (Math.abs(p.x - r.cx) <= r.hw + 0.6 && Math.abs(p.z - r.cz) <= r.hh + 0.6) {
+              onRamp = true;
+              break;
+            }
+          }
+        }
+        if (onRamp) continue;
+        const push = circleRectPush(p.x, p.z, KART_RADIUS, pl.cx, pl.cz, pl.hw, pl.hh);
+        if (push) {
+          p.x += push.nx * push.overlap;
+          p.z += push.nz * push.overlap;
+          const vn = p.vx * push.nx + p.vz * push.nz;
+          if (vn < 0) {
+            p.vx -= 1.3 * vn * push.nx;
+            p.vz -= 1.3 * vn * push.nz;
+            p.speed *= 0.85;
+          }
+        }
+      }
+    }
+
+    // Curved red tire-stack barriers collision (Sunny Park)
+    if (this.arena.tireStacks && p.y < 2.2) {
+      for (const t of this.arena.tireStacks) {
+        const dx = p.x - t.x;
+        const dz = p.z - t.z;
+        const minD = t.r + KART_RADIUS * 0.9;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minD * minD && d2 > 1e-6) {
+          const d = Math.sqrt(d2);
+          const nx = dx / d;
+          const nz = dz / d;
+          p.x = t.x + nx * minD;
+          p.z = t.z + nz * minD;
+          const vn = p.vx * nx + p.vz * nz;
+          if (vn < 0) {
+            p.vx -= 1.55 * vn * nx;
+            p.vz -= 1.55 * vn * nz;
+            p.speed *= 0.86;
+          }
+        }
       }
     }
 
@@ -790,7 +880,8 @@ export class GameEngine {
     this.applyHazards(p, dt);
 
     // Boost pads
-    if (p.y <= 0.6) {
+    const nearFloor = p.y - groundY;
+    if (nearFloor <= 0.6) {
       for (const pad of this.arena.boostPads) {
         if (distSq(p.x, p.z, pad.x, pad.z) < (pad.r + KART_RADIUS * 0.4) ** 2) {
           if (p.padBoostTimer < 0.7) {
@@ -800,11 +891,12 @@ export class GameEngine {
           }
         }
       }
-      // Jump pads
+      // Jump pads (work on ground AND elevated stunt decks!)
       for (const pad of this.arena.jumpPads) {
-        if (distSq(p.x, p.z, pad.x, pad.z) < (pad.r + KART_RADIUS * 0.35) ** 2 && p.y <= 0.1) {
+        const padY = pad.onY || 0;
+        if (Math.abs(p.y - padY) <= 0.65 && distSq(p.x, p.z, pad.x, pad.z) < (pad.r + KART_RADIUS * 0.35) ** 2) {
           p.vy = 20.5;
-          p.y = 0.12;
+          p.y = padY + 0.14;
           p.speed = Math.max(p.speed, MAX_SPEED * 0.9);
           this.pushEvent({ type: "jump", id: p.id, x: p.x, z: p.z });
         }
@@ -815,7 +907,7 @@ export class GameEngine {
     if (!p.weapon) {
       for (const box of this.itemBoxes) {
         if (box.respawn > 0) continue;
-        if (distSq(p.x, p.z, box.x, box.z) < (BOX_RADIUS + KART_RADIUS) ** 2 && p.y < 3.5) {
+        if (distSq(p.x, p.z, box.x, box.z) < (BOX_RADIUS + KART_RADIUS) ** 2 && Math.abs(p.y - (box.y || 0)) < 3.6) {
           box.respawn = BOX_RESPAWN_TIME;
           const wid = rollWeapon();
           p.weapon = wid;
