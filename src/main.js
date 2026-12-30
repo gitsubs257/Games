@@ -242,6 +242,10 @@ function updateFromSnapshot(snap) {
   lastPhase = snap.phase;
 
   if (snap.phase === "lobby") {
+    // Pre-build the selected arena while still in lobby so START MATCH has zero hitch!
+    if (snap.arenaId && renderer.arenaId !== snap.arenaId) {
+      renderer.buildArena(snap.arenaId);
+    }
     renderLobby(snap);
     return;
   }
@@ -278,76 +282,110 @@ function updateFromSnapshot(snap) {
     }
   }
 
-  // Update HUD
-  if (snap.phase === "countdown") {
-    countdownBanner.hidden = false;
-    countdownBanner.textContent = Math.max(1, Math.ceil(snap.cd));
-  } else {
-    countdownBanner.hidden = true;
+  // Update HUD (only touch DOM nodes when values actually change — zero 20Hz layout thrash)
+  const cdVal = snap.phase === "countdown" ? Math.max(1, Math.ceil(snap.cd)) : 0;
+  if (cdVal !== hudCache.cd) {
+    hudCache.cd = cdVal;
+    countdownBanner.hidden = cdVal === 0;
+    if (cdVal > 0) countdownBanner.textContent = cdVal;
   }
 
-  hudTimer.textContent =
+  const timerText =
     snap.modeId === "kills"
       ? `First to ${MATCH_MODES.kills.targetKills}`
       : formatTime(snap.tl);
-  hudPing.textContent = net.pingMs ? `${net.pingMs}ms` : "";
+  if (timerText !== hudCache.timer) {
+    hudCache.timer = timerText;
+    hudTimer.textContent = timerText;
+  }
+  const pingText = net.pingMs ? `${net.pingMs}ms` : "";
+  if (pingText !== hudCache.ping) {
+    hudCache.ping = pingText;
+    hudPing.textContent = pingText;
+  }
 
   const me = snap.players.find((p) => p.id === net.playerId);
   if (me) {
-    hudHpVal.textContent = me.hp;
-    hudHpFill.style.width = `${Math.max(0, Math.min(100, me.hp))}%`;
-    hudHpFill.style.background =
-      me.hp > 55
-        ? "linear-gradient(90deg, #22c55e, #86efac)"
-        : me.hp > 25
-          ? "linear-gradient(90deg, #f59e0b, #fde047)"
-          : "linear-gradient(90deg, #ef4444, #f87171)";
-    hudKills.textContent = me.k;
-    hudDeaths.textContent = me.d;
-    respawnBanner.hidden = me.al === 1;
-    if (me.al === 0) respawnBanner.textContent = `Respawning in ${Math.max(0, me.rt).toFixed(1)}s`;
+    if (me.hp !== hudCache.hp) {
+      hudCache.hp = me.hp;
+      hudHpVal.textContent = me.hp;
+      hudHpFill.style.width = `${Math.max(0, Math.min(100, me.hp))}%`;
+      hudHpFill.style.background =
+        me.hp > 55
+          ? "linear-gradient(90deg, #22c55e, #86efac)"
+          : me.hp > 25
+            ? "linear-gradient(90deg, #f59e0b, #fde047)"
+            : "linear-gradient(90deg, #ef4444, #f87171)";
+    }
+    if (me.k !== hudCache.k) {
+      hudCache.k = me.k;
+      hudKills.textContent = me.k;
+    }
+    if (me.d !== hudCache.d) {
+      hudCache.d = me.d;
+      hudDeaths.textContent = me.d;
+    }
+    const respKey = me.al === 1 ? "alive" : Math.max(0, me.rt).toFixed(1);
+    if (respKey !== hudCache.resp) {
+      hudCache.resp = respKey;
+      respawnBanner.hidden = me.al === 1;
+      if (me.al === 0) respawnBanner.textContent = `Respawning in ${respKey}s`;
+    }
 
-    if (me.w && WEAPONS[me.w]) {
-      const def = WEAPONS[me.w];
-      hudWeapon.classList.remove("empty");
-      hudWeapon.style.borderColor = def.color;
-      hudWeaponIcon.textContent = def.icon;
-      hudWeaponName.textContent = def.name;
-      hudWeaponAmmo.textContent = `x${me.am}`;
-      hudWeaponAmmo.hidden = false;
-      tFireIcon.textContent = def.icon;
-    } else {
-      hudWeapon.classList.add("empty");
-      hudWeapon.style.borderColor = "";
-      hudWeaponIcon.textContent = "?";
-      hudWeaponName.textContent = "Pickup Box";
-      hudWeaponAmmo.hidden = true;
-      tFireIcon.textContent = "?";
+    const wKey = `${me.w || ""}|${me.am || 0}`;
+    if (wKey !== hudCache.wKey) {
+      hudCache.wKey = wKey;
+      if (me.w && WEAPONS[me.w]) {
+        const def = WEAPONS[me.w];
+        hudWeapon.classList.remove("empty");
+        hudWeapon.style.borderColor = def.color;
+        hudWeaponIcon.textContent = def.icon;
+        hudWeaponName.textContent = def.name;
+        hudWeaponAmmo.textContent = `x${me.am}`;
+        hudWeaponAmmo.hidden = false;
+        tFireIcon.textContent = def.icon;
+      } else {
+        hudWeapon.classList.add("empty");
+        hudWeapon.style.borderColor = "";
+        hudWeaponIcon.textContent = "?";
+        hudWeaponName.textContent = "Pickup Box";
+        hudWeaponAmmo.hidden = true;
+        tFireIcon.textContent = "?";
+      }
     }
   }
 
-  // Kill feed
-  const HAZARD_LABELS = { lava: "🔥 Lava", geyser: "🌋 Geyser", spinner: "🎡 Spinner", spikes: "❄️ Ice Spikes", bumper: "⚡ Bumper" };
-  killFeedEl.replaceChildren(
-    ...(snap.killFeed || []).slice(0, 4).map((f) => {
-      const div = document.createElement("div");
-      div.className = "feed-item";
-      const kSpan = document.createElement("span");
-      kSpan.style.color = f.killerColor;
-      kSpan.textContent = f.killer || HAZARD_LABELS[f.kind] || "Arena";
-      const mid = document.createTextNode(" 💥 ");
-      const vSpan = document.createElement("span");
-      vSpan.style.color = f.victimColor;
-      vSpan.textContent = f.victim;
-      div.append(kSpan, mid, vSpan);
-      return div;
-    }),
-  );
+  // Kill feed (only rebuild DOM when newest feed entry changes)
+  const feedKey = (snap.killFeed || []).map((f) => f.id).join(",");
+  if (feedKey !== hudCache.feedKey) {
+    hudCache.feedKey = feedKey;
+    const HAZARD_LABELS = { lava: "🔥 Lava", geyser: "🌋 Geyser", spinner: "🎡 Spinner", spikes: "❄️ Ice Spikes", bumper: "⚡ Bumper" };
+    killFeedEl.replaceChildren(
+      ...(snap.killFeed || []).slice(0, 4).map((f) => {
+        const div = document.createElement("div");
+        div.className = "feed-item";
+        const kSpan = document.createElement("span");
+        kSpan.style.color = f.killerColor;
+        kSpan.textContent = f.killer || HAZARD_LABELS[f.kind] || "Arena";
+        const mid = document.createTextNode(" 💥 ");
+        const vSpan = document.createElement("span");
+        vSpan.style.color = f.victimColor;
+        vSpan.textContent = f.victim;
+        div.append(kSpan, mid, vSpan);
+        return div;
+      }),
+    );
+  }
 
   if (!scoreboard.hidden) renderScoreboard(snap.players);
 }
 
+const hudCache = { cd: -1, timer: "", ping: "", hp: -1, k: -1, d: -1, resp: "", wKey: "", feedKey: "__init__", lobbyKey: "" };
+
 function renderLobby(snap) {
+  const lobbyKey = `${snap.arenaId}|${snap.modeId}|${snap.botFill}|${snap.botCount}|${snap.hostId}|${net.isHost}|${snap.players.map((p) => `${p.id}:${p.name}:${p.color}:${p.isBot ? 1 : 0}`).join(",")}`;
+  if (lobbyKey === hudCache.lobbyKey) return;
+  hudCache.lobbyKey = lobbyKey;
   const humans = snap.players.filter((p) => !p.isBot).length;
   lobbyCount.textContent = `${humans} / ${MAX_PLAYERS} (${snap.players.length} total)`;
   lobbyArena.value = snap.arenaId;
@@ -667,7 +705,10 @@ function sampleInput() {
 // ─── Main Loop ────────────────────────────────────────────────────
 let lastTime = performance.now();
 let inputTimer = 0;
+let keepaliveTimer = 0;
 let demoAccum = 0;
+let lastDemoSnap = null;
+let demoSnapTimer = 0;
 
 function frame(now) {
   const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
@@ -675,17 +716,30 @@ function frame(now) {
 
   if (currentView === "home") {
     demoAccum += dt;
-    while (demoAccum >= 1 / 60) {
+    let steps = 0;
+    // Cap demo catch-up so landing page stays silky even on slower CPUs
+    while (demoAccum >= 1 / 60 && steps < 2) {
       demoEngine.step(1 / 60);
       demoAccum -= 1 / 60;
+      steps++;
     }
-    renderer.render(demoEngine.getSnapshot(true), null, dt, now / 1000, true);
+    if (steps >= 2) demoAccum = 0;
+    demoSnapTimer += dt;
+    if (!lastDemoSnap || demoSnapTimer >= 0.05) {
+      demoSnapTimer = 0;
+      lastDemoSnap = demoEngine.getSnapshot(true);
+    }
+    renderer.render(lastDemoSnap, null, dt, now / 1000, true);
   } else if (lastSnapshot) {
     if (currentView === "game") {
       inputTimer += dt;
-      if (inputTimer >= 0.032) {
+      keepaliveTimer += dt;
+      // Send immediately on state change (sampled ~30Hz), keepalive every 180ms
+      if (inputTimer >= 0.03) {
         inputTimer = 0;
-        net.sendInput(sampleInput());
+        const force = keepaliveTimer >= 0.18;
+        if (force) keepaliveTimer = 0;
+        net.sendInput(sampleInput(), force);
       }
       const me = lastSnapshot.players.find((p) => p.id === net.playerId);
       sound.updateEngine(me?.sp || 0, Boolean(me && me.al && lastSnapshot.phase === "playing"), me?.ni === 1, me?.dr > 0);

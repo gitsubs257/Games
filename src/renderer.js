@@ -407,14 +407,17 @@ class ParticleSystem {
 
   update(dt, limit) {
     const cap = Math.min(this.maxCount, limit);
-    while (this.items.length > cap) this.items.shift();
+    if (this.items.length > cap) this.items.length = cap;
 
     let alive = 0;
     for (let i = this.items.length - 1; i >= 0; i--) {
       const p = this.items[i];
       p.life -= dt;
       if (p.life <= 0) {
-        this.items.splice(i, 1);
+        // O(1) swap-and-pop avoids shifting the whole array every expired particle
+        const last = this.items.length - 1;
+        this.items[i] = this.items[last];
+        this.items.pop();
         continue;
       }
       p.vy -= p.gravity * dt;
@@ -460,6 +463,19 @@ export class ArenaRenderer {
     this.camPos = new THREE.Vector3(0, 26, 38);
     this.camLook = new THREE.Vector3(0, 0, 0);
     this.shake = 0;
+    // Adaptive FPS governor for Auto quality mode (prevents sustained lag on any device)
+    this._perfFrames = 0;
+    this._perfTime = 0;
+    this._autoDowngraded = false;
+    // Reusable scratch objects (zero per-frame GC allocations)
+    this._colFlameCyan = new THREE.Color(0.2, 2.5, 3.2);
+    this._colFlamePurple = new THREE.Color(2.4, 0.8, 3.2);
+    this._colShieldNorm = new THREE.Color(0.2, 1.6, 2.2);
+    this._colShieldSmash = new THREE.Color(2.4, 1.8, 0.2);
+    this._colMineWarn = new THREE.Color(3.0, 2.5, 0.2);
+    this._colMineIdle = new THREE.Color(2.4, 0.2, 0.35);
+    this._tmpDesiredPos = new THREE.Vector3();
+    this._tmpDesiredLook = new THREE.Vector3();
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -490,7 +506,8 @@ export class ArenaRenderer {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        // Half-resolution bloom target — identical soft glow at ~4x lower GPU fillrate!
+        new THREE.Vector2(Math.max(1, window.innerWidth >> 1), Math.max(1, window.innerHeight >> 1)),
         0.24,  // strength — punchy selective glow without washout
         0.38,  // radius
         1.22,  // threshold — only HDR emissive lights/flames/sparks bloom!
@@ -514,6 +531,43 @@ export class ArenaRenderer {
     this.sharedGeos = {
       sidepod: makeExtrudedSidepod(),
       nose: makeExtrudedNose(),
+      floor: new THREE.BoxGeometry(3.25, 0.24, 1.95),
+      splitter: new THREE.BoxGeometry(0.72, 0.1, 2.18),
+      diffuser: new THREE.BoxGeometry(0.56, 0.22, 1.88),
+      skirt: new THREE.BoxGeometry(2.22, 0.1, 0.18),
+      headlight: new THREE.BoxGeometry(0.14, 0.13, 0.32),
+      strut: new THREE.BoxGeometry(0.28, 0.76, 0.09),
+      endplate: new THREE.BoxGeometry(0.68, 0.42, 0.07),
+      exhaust: new THREE.CylinderGeometry(0.13, 0.15, 0.7, 8),
+      flame: new THREE.ConeGeometry(0.26, 1.55, 7),
+      body: new THREE.BoxGeometry(2.35, 0.42, 1.12),
+      bumper: new THREE.CylinderGeometry(0.08, 0.08, 2.16, 8),
+      wing: new THREE.BoxGeometry(0.58, 0.09, 2.2),
+      tailbar: new THREE.BoxGeometry(0.12, 0.14, 1.52),
+      seat: new THREE.BoxGeometry(0.22, 0.82, 0.78),
+      steerCol: new THREE.CylinderGeometry(0.045, 0.045, 0.55, 6),
+      steerWheel: new THREE.TorusGeometry(0.21, 0.04, 6, 12),
+      tireF: new THREE.CylinderGeometry(0.48, 0.48, 0.44, 16),
+      tireR: new THREE.CylinderGeometry(0.56, 0.56, 0.56, 16),
+      discF: new THREE.CylinderGeometry(0.48 * 0.45, 0.48 * 0.45, 0.44 * 0.4, 10),
+      discR: new THREE.CylinderGeometry(0.56 * 0.45, 0.56 * 0.45, 0.56 * 0.4, 10),
+      calF: new THREE.BoxGeometry(0.48 * 0.3, 0.48 * 0.35, 0.44 * 0.62),
+      calR: new THREE.BoxGeometry(0.56 * 0.3, 0.56 * 0.35, 0.56 * 0.62),
+      rimF: new THREE.TorusGeometry(0.48 * 0.58, 0.045, 5, 12),
+      rimR: new THREE.TorusGeometry(0.56 * 0.58, 0.045, 5, 12),
+      spokeF: new THREE.BoxGeometry(0.48 * 1.08, 0.07, 0.04),
+      spokeR: new THREE.BoxGeometry(0.56 * 1.08, 0.07, 0.04),
+      torso: new THREE.CylinderGeometry(0.35, 0.45, 0.62, 8),
+      helmet: new THREE.SphereGeometry(0.43, 14, 10),
+      visor: new THREE.BoxGeometry(0.34, 0.21, 0.6),
+      shield: new THREE.SphereGeometry(2.4, 16, 12),
+      rocketBody: new THREE.CylinderGeometry(0.28, 0.34, 1.85, 8),
+      rocketTip: new THREE.ConeGeometry(0.32, 0.65, 8),
+      grenade: new THREE.SphereGeometry(0.56, 10, 10),
+      bullet: new THREE.SphereGeometry(0.3, 6, 6),
+      mineBody: new THREE.CylinderGeometry(1.05, 1.25, 0.45, 10),
+      mineCore: new THREE.SphereGeometry(0.38, 8, 8),
+      ring: new THREE.RingGeometry(0.84, 1.08, 28),
     };
     this.sharedMats = {
       carbon: new THREE.MeshPhysicalMaterial({
@@ -632,33 +686,37 @@ export class ArenaRenderer {
 
   applyQuality(q) {
     this.quality = q || "auto";
+    this._perfFrames = 0;
+    this._perfTime = 0;
+    this._autoDowngraded = false;
     const nativeDpr = Math.max(1, window.devicePixelRatio || 1);
     const isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
     let dpr = 1;
-    let shadowSize = 2048;
+    let shadowSize = 1024;
     if (this.quality === "smooth") {
       dpr = 1;
       this.renderer.shadowMap.enabled = false;
       this.useBloom = false;
-      this.maxParticles = 110;
+      this.maxParticles = 90;
     } else if (this.quality === "balanced") {
-      dpr = Math.min(nativeDpr, 1.5);
+      dpr = Math.min(nativeDpr, 1.25);
       this.renderer.shadowMap.enabled = true;
       shadowSize = 1024;
       this.useBloom = Boolean(this.composer);
-      this.maxParticles = 240;
+      this.maxParticles = 200;
     } else if (this.quality === "high") {
-      dpr = Math.min(nativeDpr, 2);
+      dpr = Math.min(nativeDpr, 1.75);
       this.renderer.shadowMap.enabled = true;
       shadowSize = 2048;
       this.useBloom = Boolean(this.composer);
-      this.maxParticles = 400;
+      this.maxParticles = 380;
     } else {
-      dpr = Math.min(nativeDpr, isMobile ? 1.35 : 1.75);
-      this.renderer.shadowMap.enabled = true;
-      shadowSize = isMobile ? 1024 : 2048;
-      this.useBloom = Boolean(this.composer);
-      this.maxParticles = isMobile ? 220 : 340;
+      // Auto: fast smooth defaults (1024 shadow, capped DPR, half-res bloom)
+      dpr = Math.min(nativeDpr, isMobile ? 1.0 : 1.25);
+      this.renderer.shadowMap.enabled = !isMobile;
+      shadowSize = 1024;
+      this.useBloom = Boolean(this.composer) && !isMobile;
+      this.maxParticles = isMobile ? 150 : 260;
     }
     this.renderer.setPixelRatio(dpr);
     if (this.sunLight.shadow.mapSize.x !== shadowSize) {
@@ -677,7 +735,7 @@ export class ArenaRenderer {
     this.renderer.setSize(w, h, false);
     if (this.composer) {
       this.composer.setSize(w, h);
-      this.bloomPass?.resolution.set(w, h);
+      this.bloomPass?.resolution.set(Math.max(1, w >> 1), Math.max(1, h >> 1));
     }
   }
 
@@ -736,31 +794,31 @@ export class ArenaRenderer {
         return m;
       };
 
-      // Carbon floor pan, splitter & rear diffuser
-      addShadowMesh(new THREE.BoxGeometry(3.25, 0.24, 1.95), this.sharedMats.carbon, [0, 0.42, 0]);
-      addShadowMesh(new THREE.BoxGeometry(0.72, 0.10, 2.18), this.sharedMats.carbon, [1.72, 0.34, 0]);
-      addShadowMesh(new THREE.BoxGeometry(0.56, 0.22, 1.88), this.sharedMats.carbon, [-1.58, 0.38, 0]);
+      // Carbon floor pan, splitter & rear diffuser (shared geometries!)
+      addShadowMesh(this.sharedGeos.floor, this.sharedMats.carbon, [0, 0.42, 0]);
+      addShadowMesh(this.sharedGeos.splitter, this.sharedMats.carbon, [1.72, 0.34, 0]);
+      addShadowMesh(this.sharedGeos.diffuser, this.sharedMats.carbon, [-1.58, 0.38, 0]);
 
       // Sculpted extruded aerodynamic sidepods & nose fairing (PBR Paint!)
       for (const s of [-1, 1]) {
         addShadowMesh(this.sharedGeos.sidepod, paintMat, [-0.08, 0.72, s * 0.88]);
         // Carbon side skirts
-        addShadowMesh(new THREE.BoxGeometry(2.22, 0.10, 0.18), this.sharedMats.carbon, [-0.08, 0.36, s * 1.1]);
+        addShadowMesh(this.sharedGeos.skirt, this.sharedMats.carbon, [-0.08, 0.36, s * 1.1]);
         // Front twin LED headlights (HDR Bloom!)
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.13, 0.32), this.sharedMats.headlight);
+        const hl = new THREE.Mesh(this.sharedGeos.headlight, this.sharedMats.headlight);
         hl.position.set(1.86, 0.66, s * 0.36);
         bodyGroup.add(hl);
         // Carbon rear wing struts
-        addShadowMesh(new THREE.BoxGeometry(0.28, 0.76, 0.09), this.sharedMats.carbon, [-1.32, 1.18, s * 0.62], [0, 0, -0.22]);
+        addShadowMesh(this.sharedGeos.strut, this.sharedMats.carbon, [-1.32, 1.18, s * 0.62], [0, 0, -0.22]);
         // Painted wing endplates
-        addShadowMesh(new THREE.BoxGeometry(0.68, 0.42, 0.07), paintMat, [-1.48, 1.58, s * 1.08]);
+        addShadowMesh(this.sharedGeos.endplate, paintMat, [-1.48, 1.58, s * 1.08]);
         // Dual chrome titanium exhausts
-        addShadowMesh(new THREE.CylinderGeometry(0.13, 0.15, 0.7, 10), this.sharedMats.chrome, [-1.62, 0.82, s * 0.46], [0, 0, Math.PI / 2 - 0.12]);
+        addShadowMesh(this.sharedGeos.exhaust, this.sharedMats.chrome, [-1.62, 0.82, s * 0.46], [0, 0, Math.PI / 2 - 0.12]);
         // HDR boost flame cone
         const flame = new THREE.Mesh(
-          new THREE.ConeGeometry(0.26, 1.55, 8),
+          this.sharedGeos.flame,
           new THREE.MeshBasicMaterial({
-            color: new THREE.Color(0.2, 2.4, 3.2),
+            color: this._colFlameCyan,
             transparent: true,
             opacity: 0.92,
             toneMapped: false,
@@ -774,55 +832,57 @@ export class ArenaRenderer {
       }
 
       // Main center body & curved nose cone
-      addShadowMesh(new THREE.BoxGeometry(2.35, 0.42, 1.12), paintMat, [0.02, 0.76, 0]);
+      addShadowMesh(this.sharedGeos.body, paintMat, [0.02, 0.76, 0]);
       addShadowMesh(this.sharedGeos.nose, paintMat, [1.26, 0.72, 0]);
       // Chrome front crash bar
-      addShadowMesh(new THREE.CylinderGeometry(0.08, 0.08, 2.16, 10), this.sharedMats.chrome, [2.04, 0.48, 0], [Math.PI / 2, 0, 0]);
+      addShadowMesh(this.sharedGeos.bumper, this.sharedMats.chrome, [2.04, 0.48, 0], [Math.PI / 2, 0, 0]);
 
       // Carbon fiber rear airfoil wing
-      addShadowMesh(new THREE.BoxGeometry(0.58, 0.09, 2.2), this.sharedMats.carbon, [-1.48, 1.62, 0], [0, 0, -0.18]);
+      addShadowMesh(this.sharedGeos.wing, this.sharedMats.carbon, [-1.48, 1.62, 0], [0, 0, -0.18]);
       // Full-width HDR rear brake/tail light bar
-      const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 1.52), tailLightMat);
+      const tailBar = new THREE.Mesh(this.sharedGeos.tailbar, tailLightMat);
       tailBar.position.set(-1.62, 0.82, 0);
       bodyGroup.add(tailBar);
 
       // Bucket seat & carbon steering wheel
-      addShadowMesh(new THREE.BoxGeometry(0.22, 0.82, 0.78), this.sharedMats.carbon, [-0.68, 1.12, 0], [0, 0, -0.24]);
-      addShadowMesh(new THREE.CylinderGeometry(0.045, 0.045, 0.55, 6), this.sharedMats.carbon, [0.38, 1.12, 0], [0, 0, 0.82]);
-      addShadowMesh(new THREE.TorusGeometry(0.21, 0.04, 8, 16), this.sharedMats.rubber, [0.16, 1.32, 0], [0, Math.PI / 2, 0.65]);
+      addShadowMesh(this.sharedGeos.seat, this.sharedMats.carbon, [-0.68, 1.12, 0], [0, 0, -0.24]);
+      addShadowMesh(this.sharedGeos.steerCol, this.sharedMats.carbon, [0.38, 1.12, 0], [0, 0, 0.82]);
+      addShadowMesh(this.sharedGeos.steerWheel, this.sharedMats.rubber, [0.16, 1.32, 0], [0, Math.PI / 2, 0.65]);
 
-      // 4 PBR Rubber treaded wheels with 5-spoke Chrome alloy rims & red brake calipers!
+      // 4 PBR Rubber treaded wheels with 5-spoke Chrome alloy rims & red brake calipers (shared geometries!)
       const wheelSpecs = [
-        [1.12, 0.48, 1.14, 0.48, 0.44, true],
-        [1.12, 0.48, -1.14, 0.48, 0.44, true],
-        [-1.06, 0.56, 1.18, 0.56, 0.56, false],
-        [-1.06, 0.56, -1.18, 0.56, 0.56, false],
+        [1.12, 0.48, 1.14, 0.44, true],
+        [1.12, 0.48, -1.14, 0.44, true],
+        [-1.06, 0.56, 1.18, 0.56, false],
+        [-1.06, 0.56, -1.18, 0.56, false],
       ];
-      for (const [wx, wy, wz, r, width, isFront] of wheelSpecs) {
+      for (const [wx, wy, wz, width, isFront] of wheelSpecs) {
         const pivot = new THREE.Group();
         pivot.position.set(wx, wy, wz);
         const spinGroup = new THREE.Group();
 
-        const tire = new THREE.Mesh(new THREE.CylinderGeometry(r, r, width, 20), this.sharedMats.rubber);
+        const tire = new THREE.Mesh(isFront ? this.sharedGeos.tireF : this.sharedGeos.tireR, this.sharedMats.rubber);
         tire.rotation.x = Math.PI / 2;
         tire.castShadow = true;
         tire.receiveShadow = true;
         spinGroup.add(tire);
 
         // Vented brake disc & red caliper inside rim
-        const disc = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.45, r * 0.45, width * 0.4, 14), this.sharedMats.brakeDisc);
+        const disc = new THREE.Mesh(isFront ? this.sharedGeos.discF : this.sharedGeos.discR, this.sharedMats.brakeDisc);
         disc.rotation.x = Math.PI / 2;
         spinGroup.add(disc);
-        const cal = new THREE.Mesh(new THREE.BoxGeometry(r * 0.3, r * 0.35, width * 0.62), this.sharedMats.caliper);
+        const cal = new THREE.Mesh(isFront ? this.sharedGeos.calF : this.sharedGeos.calR, this.sharedMats.caliper);
+        const r = isFront ? 0.48 : 0.56;
         cal.position.set(-r * 0.25, r * 0.2, 0);
         pivot.add(cal);
 
         // 5-spoke alloy rim
-        const rimRing = new THREE.Mesh(new THREE.TorusGeometry(r * 0.58, 0.045, 6, 16), this.sharedMats.chrome);
+        const rimRing = new THREE.Mesh(isFront ? this.sharedGeos.rimF : this.sharedGeos.rimR, this.sharedMats.chrome);
         rimRing.position.z = (wz > 0 ? 1 : -1) * (width * 0.46);
         spinGroup.add(rimRing);
+        const spGeo = isFront ? this.sharedGeos.spokeF : this.sharedGeos.spokeR;
         for (let k = 0; k < 5; k++) {
-          const sp = new THREE.Mesh(new THREE.BoxGeometry(r * 1.08, 0.07, 0.04), this.sharedMats.chrome);
+          const sp = new THREE.Mesh(spGeo, this.sharedMats.chrome);
           sp.rotation.z = (k / 5) * Math.PI;
           sp.position.z = (wz > 0 ? 1 : -1) * (width * 0.47);
           spinGroup.add(sp);
@@ -835,14 +895,14 @@ export class ArenaRenderer {
       }
 
       // Driver torso + glossy PBR helmet + tinted glass visor + hat
-      const torso = addShadowMesh(new THREE.CylinderGeometry(0.35, 0.45, 0.62, 10), paintMat, [-0.24, 1.32, 0]);
+      const torso = addShadowMesh(this.sharedGeos.torso, paintMat, [-0.24, 1.32, 0]);
       torso.rotation.z = 0.08;
       const head = new THREE.Group();
       head.position.set(-0.22, 1.94, 0);
-      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.43, 18, 12), paintMat);
+      const helmet = new THREE.Mesh(this.sharedGeos.helmet, paintMat);
       helmet.castShadow = true;
       head.add(helmet);
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.21, 0.6), this.sharedMats.visor);
+      const visor = new THREE.Mesh(this.sharedGeos.visor, this.sharedMats.visor);
       visor.position.set(0.28, 0.03, 0);
       head.add(visor);
       head.add(buildHatMesh(hatId, paintMat, this.sharedMats.carbon, this.sharedMats.chrome));
@@ -851,9 +911,9 @@ export class ArenaRenderer {
 
     // Shield bubble
     const shield = new THREE.Mesh(
-      new THREE.SphereGeometry(2.4, 20, 14),
+      this.sharedGeos.shield,
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0.2, 1.6, 2.2),
+        color: this._colShieldNorm,
         transparent: true,
         opacity: 0.24,
         depthWrite: false,
@@ -896,7 +956,20 @@ export class ArenaRenderer {
     const th = arena.theme;
 
     while (this.arenaGroup.children.length) {
-      this.arenaGroup.remove(this.arenaGroup.children[0]);
+      const child = this.arenaGroup.children[0];
+      child.traverse?.((obj) => {
+        if (obj.isMesh || obj.isInstancedMesh) {
+          obj.geometry?.dispose?.();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose?.());
+          else if (obj.material) {
+            if (obj.material.map && obj.material.map !== this.boostTex && obj.material.map !== this.questionTex) {
+              obj.material.map.dispose?.();
+            }
+            obj.material.dispose?.();
+          }
+        }
+      });
+      this.arenaGroup.remove(child);
     }
     this.boxMeshes = [];
     this.hazardVisuals = [];
@@ -1177,6 +1250,11 @@ export class ArenaRenderer {
 
     // ─── INSTANCED Location-Specific Scenery Props ───
     this.buildArenaScenery(arenaId, arena, dummy);
+
+    // Pre-compile WebGL shaders now (in lobby/startup) instead of stuttering on frame 1!
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } catch {}
   }
 
   buildArenaHazards(arena) {
@@ -1552,7 +1630,7 @@ export class ArenaRenderer {
 
   spawnRing(x, z, radius, color) {
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.84, 1.08, 36),
+      this.sharedGeos.ring,
       new THREE.MeshBasicMaterial({
         color: new THREE.Color(color).multiplyScalar(this.arenaId === "lava" || this.arenaId === "wheel" ? 1.5 : 1.15),
         side: THREE.DoubleSide,
@@ -1747,7 +1825,8 @@ export class ArenaRenderer {
         kart.rotation.y = -p.a;
         ud.inited = true;
       } else {
-        const lerp = Math.min(1, dt * 16);
+        // Exponential frame-rate independent smoothing (silky at 30 / 60 / 120Hz!)
+        const lerp = 1 - Math.exp(-15 * dt);
         kart.position.x += (p.x - kart.position.x) * lerp;
         kart.position.y += (p.y - kart.position.y) * lerp;
         kart.position.z += (p.z - kart.position.z) * lerp;
@@ -1762,19 +1841,19 @@ export class ArenaRenderer {
       for (const fp of ud.frontPivots) fp.rotation.y = -p.st * 0.42;
 
       // Dynamic body roll during drift
-      ud.bodyGroup.rotation.x += ((p.dr ? p.st * 0.14 : 0) - ud.bodyGroup.rotation.x) * Math.min(1, dt * 10);
+      ud.bodyGroup.rotation.x += ((p.dr ? p.st * 0.14 : 0) - ud.bodyGroup.rotation.x) * (1 - Math.exp(-10 * dt));
 
       // Flare HDR brake lights when decelerating
       const braking = p.sp < ud.prevSpeed - 0.15;
       ud.prevSpeed = p.sp;
       ud.tailLightMat.color.setRGB(braking ? 3.8 : 2.1, braking ? 0.18 : 0.1, braking ? 0.25 : 0.15);
 
-      // Exhaust boost flames + vivid particle trail
+      // Exhaust boost flames + vivid particle trail (zero per-frame Color alloc)
       for (const fl of ud.flames) {
         fl.visible = p.ni === 1 && p.al === 1;
         if (fl.visible) {
           fl.scale.set(1, 0.8 + Math.random() * 0.75, 1);
-          fl.material.color.set(p.dr === 2 ? new THREE.Color(2.4, 0.8, 3.2) : new THREE.Color(0.2, 2.5, 3.2));
+          fl.material.color.copy(p.dr === 2 ? this._colFlamePurple : this._colFlameCyan);
         }
       }
       if (p.al === 1 && p.ni === 1 && Math.random() < 0.7) {
@@ -1813,12 +1892,10 @@ export class ArenaRenderer {
         }
       }
 
-      // Shield bubble
+      // Shield bubble (zero per-frame Color alloc)
       ud.shield.visible = p.al === 1 && p.sh === 1;
       if (ud.shield.visible) {
-        ud.shield.material.color.set(
-          p.ss ? new THREE.Color(2.4, 1.8, 0.2) : new THREE.Color(0.2, 1.6, 2.2),
-        );
+        ud.shield.material.color.copy(p.ss ? this._colShieldSmash : this._colShieldNorm);
         ud.shield.material.opacity = 0.22 + Math.sin(nowSec * 10) * 0.08;
       }
 
@@ -1855,13 +1932,10 @@ export class ArenaRenderer {
       if (!m) {
         if (pr.k === "rocket") {
           m = new THREE.Group();
-          const body = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.28, 0.34, 1.85, 10),
-            this.sharedMats.chrome,
-          );
+          const body = new THREE.Mesh(this.sharedGeos.rocketBody, this.sharedMats.chrome);
           body.rotation.z = Math.PI / 2;
           const tip = new THREE.Mesh(
-            new THREE.ConeGeometry(0.32, 0.65, 10),
+            this.sharedGeos.rocketTip,
             new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 0.4, 0.4), toneMapped: false }),
           );
           tip.rotation.z = -Math.PI / 2;
@@ -1869,7 +1943,7 @@ export class ArenaRenderer {
           m.add(body, tip);
         } else if (pr.k === "grenade") {
           m = new THREE.Mesh(
-            new THREE.SphereGeometry(0.56, 12, 12),
+            this.sharedGeos.grenade,
             new THREE.MeshStandardMaterial({
               color: 0xff7a00,
               emissive: 0xff5500,
@@ -1881,7 +1955,7 @@ export class ArenaRenderer {
           m.castShadow = true;
         } else {
           m = new THREE.Mesh(
-            new THREE.SphereGeometry(0.3, 8, 8),
+            this.sharedGeos.bullet,
             new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 2.4, 0.4), toneMapped: false }),
           );
         }
@@ -1917,13 +1991,10 @@ export class ArenaRenderer {
       mineIds.add(mn.id);
       let m = this.mineMeshes.get(mn.id);
       if (!m) {
-        m = new THREE.Mesh(
-          new THREE.CylinderGeometry(1.05, 1.25, 0.45, 12),
-          this.sharedMats.carbon,
-        );
+        m = new THREE.Mesh(this.sharedGeos.mineBody, this.sharedMats.carbon);
         const core = new THREE.Mesh(
-          new THREE.SphereGeometry(0.38, 10, 10),
-          new THREE.MeshBasicMaterial({ color: new THREE.Color(2.5, 0.25, 0.4), toneMapped: false }),
+          this.sharedGeos.mineCore,
+          new THREE.MeshBasicMaterial({ color: this._colMineIdle.clone(), toneMapped: false }),
         );
         core.position.y = 0.35;
         m.add(core);
@@ -1933,9 +2004,7 @@ export class ArenaRenderer {
       }
       m.position.set(mn.x, 0.22, mn.z);
       const blink = mn.armed && Math.sin(nowSec * 12) > 0;
-      m.children[0].material.color.set(
-        blink ? new THREE.Color(3.0, 2.5, 0.2) : new THREE.Color(2.4, 0.2, 0.35),
-      );
+      m.children[0].material.color.copy(blink ? this._colMineWarn : this._colMineIdle);
     }
     for (const [id, m] of this.mineMeshes.entries()) {
       if (!mineIds.has(id)) {
@@ -1977,19 +2046,19 @@ export class ArenaRenderer {
       const height = boosted ? 8.6 : 7.8;
       const curArena = getArena(snapshot.arenaId);
       const camPad = 2.2;
-      const desiredPos = new THREE.Vector3(
+      this._tmpDesiredPos.set(
         Math.max(-curArena.halfW + camPad, Math.min(curArena.halfW - camPad, myKart.position.x - Math.cos(ang) * dist)),
         myKart.position.y + height,
         Math.max(-curArena.halfH + camPad, Math.min(curArena.halfH - camPad, myKart.position.z - Math.sin(ang) * dist)),
       );
-      const desiredLook = new THREE.Vector3(
+      this._tmpDesiredLook.set(
         myKart.position.x + Math.cos(ang) * 7.5,
         myKart.position.y + 1.4,
         myKart.position.z + Math.sin(ang) * 7.5,
       );
-      const k = Math.min(1, dt * 8.5);
-      this.camPos.lerp(desiredPos, k);
-      this.camLook.lerp(desiredLook, k);
+      const k = 1 - Math.exp(-8.5 * dt);
+      this.camPos.lerp(this._tmpDesiredPos, k);
+      this.camLook.lerp(this._tmpDesiredLook, k);
 
       this.camera.position.copy(this.camPos);
       if (this.shake > 0.01) {
@@ -2001,8 +2070,26 @@ export class ArenaRenderer {
 
       const targetFov = boosted ? 68 : 60;
       if (Math.abs(this.camera.fov - targetFov) > 0.2) {
-        this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 7);
+        this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-7 * dt));
         this.camera.updateProjectionMatrix();
+      }
+    }
+
+    // Adaptive FPS governor (Auto mode only): if sustained FPS < ~30, drop bloom & DPR
+    if (this.quality === "auto" && !this._autoDowngraded && !orbitDemo) {
+      this._perfFrames++;
+      this._perfTime += dt;
+      if (this._perfFrames >= 45) {
+        const avgMs = (this._perfTime / this._perfFrames) * 1000;
+        if (avgMs > 34) {
+          this._autoDowngraded = true;
+          this.useBloom = false;
+          this.renderer.setPixelRatio(1);
+          this.maxParticles = Math.min(this.maxParticles, 140);
+          this.resize();
+        }
+        this._perfFrames = 0;
+        this._perfTime = 0;
       }
     }
 

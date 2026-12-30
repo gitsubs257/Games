@@ -5,7 +5,7 @@ export const PEER_PREFIX = "smashkartz-10p-";
 
 export const TICK_RATE = 60;
 export const TICK_DT = 1 / TICK_RATE;
-export const BROADCAST_RATE = 25;
+export const BROADCAST_RATE = 20;
 
 export const KART_RADIUS = 1.65;
 export const KART_MAX_HP = 100;

@@ -289,20 +289,26 @@ export class NetClient {
     let last = performance.now();
     let accum = 0;
     let bcast = 0;
-    const bcastInterval = 1 / BROADCAST_RATE;
+    // 20Hz smooth snapshots reduce WebRTC DataChannel load & host serialization overhead
+    const bcastInterval = 1 / 20;
     this._hostLoop = setInterval(() => {
       if (!this.hostEngine) return;
       const now = performance.now();
-      const dt = Math.min(0.1, (now - last) / 1000);
+      const dt = Math.min(0.06, (now - last) / 1000);
       last = now;
       accum += dt;
       bcast += dt;
-      while (accum >= TICK_DT) {
+      let steps = 0;
+      while (accum >= TICK_DT && steps < 3) {
         this.hostEngine.step(TICK_DT);
         accum -= TICK_DT;
+        steps++;
       }
+      if (steps >= 3) accum = 0;
       if (bcast >= bcastInterval) {
         bcast = 0;
+        // Skip periodic broadcasts while idle in lobby/ended (pushed immediately on change)
+        if (this.hostEngine.phase === "lobby" || this.hostEngine.phase === "ended") return;
         this._broadcastP2PSnapshot(this.hostEngine.getSnapshot(true));
       }
     }, Math.floor(1000 / TICK_RATE));
@@ -400,13 +406,19 @@ export class NetClient {
   }
 
   // ─── Unified Send API ───────────────────────────────────────────
-  sendInput(input) {
+  sendInput(input, force = false) {
+    // Deduplicate identical input frames (still allow keepalive force sends)
+    const key = `${input.throttle.toFixed(2)}|${input.steer.toFixed(2)}|${input.drift ? 1 : 0}|${input.fire ? 1 : 0}`;
+    if (!force && this._lastInputKey === key && this.transport !== "p2p") return;
+    this._lastInputKey = key;
+
     if (this.transport === "ws" && this.ws?.readyState === 1) {
       this.ws.send(JSON.stringify({ type: "input", input }));
     } else if (this.transport === "p2p") {
       if (this.isHost && this.hostEngine) {
         this.hostEngine.setInput(this.playerId, input);
-      } else if (this.hostConn?.open) {
+      } else if (this.hostConn?.open && (force || this._lastP2PInputKey !== key)) {
+        this._lastP2PInputKey = key;
         try { this.hostConn.send({ type: "input", input }); } catch {}
       }
     }

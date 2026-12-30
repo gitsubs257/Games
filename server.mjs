@@ -195,22 +195,28 @@ const BCAST_INTERVAL = 1 / BROADCAST_RATE;
 
 setInterval(() => {
   const now = performance.now();
-  const dt = Math.min(0.1, (now - lastTick) / 1000);
+  const dt = Math.min(0.06, (now - lastTick) / 1000);
   lastTick = now;
   accum += dt;
   bcastAccum += dt;
 
-  while (accum >= TICK_DT) {
+  // Cap catch-up steps so a GC/startup hitch never spirals into frame lag
+  let steps = 0;
+  while (accum >= TICK_DT && steps < 3) {
     for (const room of rooms.values()) {
       room.engine.step(TICK_DT);
     }
     accum -= TICK_DT;
+    steps++;
   }
+  if (steps >= 3) accum = 0;
 
   if (bcastAccum >= BCAST_INTERVAL) {
     bcastAccum = 0;
     for (const room of rooms.values()) {
       if (room.clients.size === 0) continue;
+      // Lobby/ended states already push immediately on change — avoid 20Hz idle spam
+      if (room.engine.phase === "lobby" || room.engine.phase === "ended") continue;
       const snapshot = room.engine.getSnapshot(true);
       broadcastRoom(room, { type: "snapshot", roomCode: room.code, snapshot });
     }
