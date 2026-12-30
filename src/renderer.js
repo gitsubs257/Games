@@ -600,7 +600,7 @@ export class ArenaRenderer {
     this.blenderKartTemplate = null;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / Math.max(1, window.innerHeight), 0.5, 290);
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / Math.max(1, window.innerHeight), 0.5, 380);
     this.camPos = new THREE.Vector3(0, 26, 38);
     this.camLook = new THREE.Vector3(0, 0, 0);
     this.shake = 0;
@@ -775,11 +775,11 @@ export class ArenaRenderer {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 15;
-    this.sunLight.shadow.camera.far = 190;
-    this.sunLight.shadow.camera.left = -66;
-    this.sunLight.shadow.camera.right = 66;
-    this.sunLight.shadow.camera.top = 56;
-    this.sunLight.shadow.camera.bottom = -56;
+    this.sunLight.shadow.camera.far = 240;
+    this.sunLight.shadow.camera.left = -94;
+    this.sunLight.shadow.camera.right = 94;
+    this.sunLight.shadow.camera.top = 78;
+    this.sunLight.shadow.camera.bottom = -78;
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.035;
     this.scene.add(this.ambientLight, this.hemiLight, this.sunLight);
@@ -1117,7 +1117,7 @@ export class ArenaRenderer {
     this.ambientMotes = [];
 
     this.scene.background = new THREE.Color(th.fog);
-    this.scene.fog = new THREE.Fog(th.fog, 82, 225);
+    this.scene.fog = new THREE.Fog(th.fog, 108, 305);
     this.scene.environmentIntensity = th.envIntensity ?? 0.4;
     this.ambientLight.intensity = th.ambient ?? 0.25;
     this.hemiLight.intensity = th.hemi ?? 0.3;
@@ -1308,10 +1308,10 @@ export class ArenaRenderer {
         segs.push({ px, pz, sx: isX ? segW : 2.2, sz: isX ? 2.2 : segW, odd: i % 2 === 1 });
       }
     };
-    pushEdge(-arena.halfW, -arena.halfH - 1, arena.halfW, -arena.halfH - 1, 18);
-    pushEdge(-arena.halfW, arena.halfH + 1, arena.halfW, arena.halfH + 1, 18);
-    pushEdge(-arena.halfW - 1, -arena.halfH, -arena.halfW - 1, arena.halfH, 14);
-    pushEdge(arena.halfW + 1, -arena.halfH, arena.halfW + 1, arena.halfH, 14);
+    pushEdge(-arena.halfW, -arena.halfH - 1, arena.halfW, -arena.halfH - 1, 24);
+    pushEdge(-arena.halfW, arena.halfH + 1, arena.halfW, arena.halfH + 1, 24);
+    pushEdge(-arena.halfW - 1, -arena.halfH, -arena.halfW - 1, arena.halfH, 20);
+    pushEdge(arena.halfW + 1, -arena.halfH, arena.halfW + 1, arena.halfH, 20);
 
     const wallGeo = new THREE.BoxGeometry(1, th.isVolcanic ? 3.1 : 2.6, 1);
     const matA = new THREE.MeshStandardMaterial({
@@ -1443,14 +1443,14 @@ export class ArenaRenderer {
           new THREE.CylinderGeometry(obs.hw * 0.92, obs.hw * 1.05, obs.h, 8),
           new THREE.MeshStandardMaterial({ color: 0x22403e, roughness: 0.72 }),
         );
-        pit.position.set(obs.cx, obs.h / 2 + 1.5, obs.cz);
+        pit.position.set(obs.cx, obs.h / 2 + 2.3, obs.cz);
         pit.castShadow = pit.receiveShadow = true;
         this.arenaGroup.add(pit);
         const magmaWell = new THREE.Mesh(
           new THREE.CylinderGeometry(obs.hw * 0.72, obs.hw * 0.72, 0.35, 8),
           new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.75, 0.08), toneMapped: false }),
         );
-        magmaWell.position.set(obs.cx, obs.h + 1.55, obs.cz);
+        magmaWell.position.set(obs.cx, obs.h + 2.35, obs.cz);
         this.arenaGroup.add(magmaWell);
       } else if (obs.kind === "orangeWall") {
         const ow = new THREE.Mesh(
@@ -1774,7 +1774,7 @@ export class ArenaRenderer {
   }
 
   buildArenaScenery(arenaId, arena, dummy) {
-    const PROP_COUNT = 28;
+    const PROP_COUNT = 36;
     const col = new THREE.Color();
 
     if (arenaId === "park") {
@@ -2336,9 +2336,9 @@ export class ArenaRenderer {
     // Camera tracking (clamped safely inside arena perimeter walls)
     const myKart = myId ? this.karts.get(myId) : null;
     if (orbitDemo || !myKart) {
-      const a = nowSec * 0.2;
-      this.camPos.set(Math.cos(a) * 56, 29, Math.sin(a) * 46);
-      this.camLook.set(0, 1, 0);
+      const a = nowSec * 0.18;
+      this.camPos.set(Math.cos(a) * 76, 38, Math.sin(a) * 62);
+      this.camLook.set(0, 1.5, 0);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
     } else {
@@ -2419,6 +2419,16 @@ export class ArenaRenderer {
     const sz = h / (arena.halfH * 2);
     const mx = (x) => (x + arena.halfW) * sx;
     const mz = (z) => (z + arena.halfH) * sz;
+
+    // Draw multi-level ridge decks & ramps on minimap
+    for (const pl of arena.platforms || []) {
+      ctx.fillStyle = pl.y >= 3.8 ? "rgba(244, 114, 182, 0.34)" : pl.y > 0 ? "rgba(56, 189, 248, 0.25)" : "rgba(47, 87, 86, 0.45)";
+      ctx.fillRect(mx(pl.cx - pl.hw), mz(pl.cz - pl.hh), pl.hw * 2 * sx, pl.hh * 2 * sz);
+    }
+    for (const r of arena.ramps || []) {
+      ctx.fillStyle = r.kind === "bridge" ? "rgba(239, 68, 68, 0.45)" : "rgba(232, 121, 249, 0.35)";
+      ctx.fillRect(mx(r.cx - r.hw), mz(r.cz - r.hh), r.hw * 2 * sx, r.hh * 2 * sz);
+    }
 
     ctx.fillStyle = "rgba(255,255,255,0.28)";
     for (const o of arena.obstacles) {

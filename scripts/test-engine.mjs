@@ -35,17 +35,21 @@ duel.setInput("a", { throttle: 0, steer: 0, drift: false, fire: true });
 duel.step(1 / 60);
 assert.ok(pb.hp < 100, "Shockwave should damage nearby enemy");
 
-// 2b. Test multi-level Lava Mountains open lava drop-pit damage & bridge elevation
+// 2b. Test multi-level Lava Mountains open lava drop-pit damage & sweeping high/low ridge ramps
 pb.hp = 100; pb.shieldTimer = 0; pb.hazardCooldown = 0;
-pb.x = -25; pb.z = -18; pb.y = -0.7; pb.vx = 0; pb.vy = 0; pb.vz = 0;
+pb.x = -37; pb.z = -27; pb.y = -0.7; pb.vx = 0; pb.vy = 0; pb.vz = 0;
 duel.step(1 / 60);
 assert.ok(pb.hp < 100, "Falling into open lava pit should burn player");
 
 import { ARENA_LIST, getGroundInfo, getArena } from "../shared/arenas.js";
-const lavaBridge = getGroundInfo(getArena("lava"), 0, -20.5, 1.5);
-assert.ok(lavaBridge.overLava === false && lavaBridge.y > 1.2 && lavaBridge.y < 2.2, "Bridge ramp should elevate smoothly");
-const parkRamp = getGroundInfo(getArena("park"), -32, -19.5, 1.5);
-assert.ok(parkRamp.y > 1.2 && parkRamp.y < 2.2, "Sunny Park purple ramp should elevate smoothly");
+const lavaBridge = getGroundInfo(getArena("lava"), 0, -28.25, 2.0);
+assert.ok(lavaBridge.overLava === false && lavaBridge.y > 1.8 && lavaBridge.y < 2.8, "Lava bridge ramp should elevate smoothly");
+const lavaMidLedge = getGroundInfo(getArena("lava"), -66, 0, 2.2);
+assert.ok(lavaMidLedge.y === 2.2, "Lava mid-ridge ledge should be y=2.2");
+const parkRamp = getGroundInfo(getArena("park"), -46, -27, 2.0);
+assert.ok(parkRamp.y > 1.8 && parkRamp.y < 2.8, "Sunny Park high-ridge ramp should elevate smoothly");
+const iceRamp = getGroundInfo(getArena("ice"), -52, -27, 2.0);
+assert.ok(iceRamp.y > 1.6 && iceRamp.y < 2.6, "Frozen Palace balcony ramp should elevate smoothly");
 assert.deepEqual(ARENA_LIST.map((a) => a.id), ["park", "lava", "wheel", "ice"]);
 
 // 2c. Test Spinning Wheel arena & spinner bar knockback
